@@ -1,5 +1,15 @@
 package io.github.tahamerab.fluxplayer.ui.player
 
+import androidx.compose.runtime.mutableIntStateOf
+
+import androidx.compose.runtime.mutableFloatStateOf
+
+import androidx.compose.ui.input.pointer.pointerInput
+
+import androidx.compose.foundation.layout.Box
+
+import androidx.compose.foundation.gestures.detectDragGestures
+
 import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
@@ -117,4 +127,49 @@ fun DoubleTapRipple(side: Int, totalSeconds: Int, tick: Int, modifier: Modifier 
             )
         }
     }
+}
+
+/**
+ * MX subtitle-band gestures (Phase 3), active only in the strip where the
+ * subtitles live: vertical drag moves the subtitle position (sub-pos),
+ * horizontal flick jumps to the previous/next subtitle cue (sub-seek).
+ * Pinch-to-resize in the same band stays in the player's transform handler.
+ * The main seek/brightness/volume drag explicitly ignores drags that start
+ * in this band while the feature is enabled, so nothing ever conflicts.
+ */
+@Composable
+fun SubtitleBandGestures(
+    engine: io.github.tahamerab.fluxplayer.player.MpvEngine,
+    onHud: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var totalDx by remember { mutableFloatStateOf(0f) }
+    var totalDy by remember { mutableFloatStateOf(0f) }
+    var startPos by remember { mutableIntStateOf(100) }
+    Box(
+        modifier.pointerInput(engine) {
+            detectDragGestures(
+                onDragStart = {
+                    totalDx = 0f; totalDy = 0f
+                    startPos = engine.subPos()
+                },
+                onDragEnd = {
+                    if (kotlin.math.abs(totalDx) > 60f && kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)) {
+                        if (totalDx > 0) { engine.subSeek(1); onHud("⏭ Next subtitle line") }
+                        else { engine.subSeek(-1); onHud("⏮ Previous subtitle line") }
+                    }
+                },
+                onDragCancel = {},
+                onDrag = { _, dragAmount ->
+                    totalDx += dragAmount.x
+                    totalDy += dragAmount.y
+                    if (kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) && size.height > 0) {
+                        val np = (startPos - (totalDy / size.height * 60f).toInt()).coerceIn(0, 150)
+                        engine.setSubPos(np)
+                        onHud("Sub Position: $np%")
+                    }
+                }
+            )
+        }
+    )
 }

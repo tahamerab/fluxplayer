@@ -926,6 +926,10 @@ private fun SettingsScreen() {
             Switch(checked = settings.kidsTouchEffects, onCheckedChange = { FluxSettings.setKidsTouchEffects(it) })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Subtitle gestures (drag on subtitles)", modifier = Modifier.weight(1f))
+            Switch(checked = settings.subGestures, onCheckedChange = { FluxSettings.setSubGestures(it) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Show remaining time", modifier = Modifier.weight(1f))
             Switch(checked = settings.showRemainingTime, onCheckedChange = { FluxSettings.setShowRemainingTime(it) })
         }

@@ -20,7 +20,19 @@ object AudioDsp {
     private const val NIGHT_FILTER =
         "acompressor=threshold=0.089:ratio=9:attack=200:release=1000:makeup=8"
 
-    fun buildChain(nightMode: Boolean, presetName: String): String {
+    /**
+     * Bass Boost & Virtualizer as lavfi filters (bass / extrastereo).
+     * mpv-filter based on purpose: it works identically on SW/HW/HW+ decoding
+     * and on every Android version, with no AudioEffect session lifecycle risks.
+     */
+    fun extraFilters(bassBoost: Int, virtualizer: Int): List<String> {
+        val out = mutableListOf<String>()
+        if (bassBoost > 0) out += "bass=g=" + "%.1f".format(java.util.Locale.US, bassBoost / 100.0 * 12.0)
+        if (virtualizer > 0) out += "extrastereo=m=" + "%.2f".format(java.util.Locale.US, 1.0 + virtualizer / 100.0 * 1.5)
+        return out
+    }
+
+    fun buildChain(nightMode: Boolean, presetName: String, bassBoost: Int = 0, virtualizer: Int = 0): String {
         val parts = mutableListOf<String>()
         if (nightMode) parts += NIGHT_FILTER
         val gains = EQ_PRESETS[presetName] ?: EQ_PRESETS.getValue("Flat")
@@ -30,6 +42,7 @@ object AudioDsp {
             }.joinToString(":")
             parts += eq
         }
+        parts += extraFilters(bassBoost, virtualizer)
         if (parts.isEmpty()) return ""
         return "lavfi=[" + parts.joinToString(",") + "]"
     }

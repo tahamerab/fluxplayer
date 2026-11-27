@@ -63,6 +63,8 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
             mpv.setOptionString("demuxer-max-bytes", "64MiB")
             // Keep subtitle rendering via libass with embedded fonts.
             mpv.setOptionString("sub-ass", "yes")
+            // Complex HarfBuzz shaping: Arabic subtitles render connected & correctly ordered.
+            mpv.setOptionString("sub-ass-shaper", "complex")
             mpv.setOptionString("keep-open", "yes")
             // Auto-load sidecar subtitles sitting next to the video file (MX-style).
             mpv.setOptionString("sub-auto", "fuzzy")
@@ -181,6 +183,20 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun setSubFontSize(size: Int) = mpv.setPropertyInt("sub-font-size", size)
     fun setSubCodepage(cp: String) = mpv.setPropertyString("sub-codepage", cp)
     fun setAudioOnly(on: Boolean) = mpv.setPropertyString("vid", if (on) "no" else "auto")
+    // --- Phase 3 full subtitle styling / sync API ---
+    fun setSubItalic(on: Boolean) = mpv.setPropertyString("sub-italic", if (on) "yes" else "no")
+    fun setSubShadowOffset(v: Double) = mpv.setPropertyDouble("sub-shadow-offset", v)
+    fun setSubShadowColor(hex: String) = mpv.setPropertyString("sub-shadow-color", hex)
+    fun setSubBorderColor(hex: String) = mpv.setPropertyString("sub-border-color", hex)
+    fun setSubAlignX(v: String) = mpv.setPropertyString("sub-align-x", v)
+    fun setSubAlignY(v: String) = mpv.setPropertyString("sub-align-y", v)
+    fun setSubAssOverride(mode: String) = mpv.setPropertyString("sub-ass-override", mode)
+    fun setSubSpeed(v: Double) = mpv.setPropertyDouble("sub-speed", v)
+    fun subSpeed(): Double = mpv.getPropertyDouble("sub-speed") ?: 1.0
+    fun setSubFont(name: String) = mpv.setPropertyString("sub-font", name)
+    fun setSubFontsDir(path: String) = mpv.setPropertyString("sub-fonts-dir", path)
+    fun subPos(): Int = mpv.getPropertyInt("sub-pos") ?: 100
+    fun volumeLevel(): Double = mpv.getPropertyDouble("volume") ?: 100.0
     /** Live decoder switch: mpv reinitializes the VO in place, keeping time-pos. */
     fun setHwdecLive(mode: String) = mpv.setPropertyString("hwdec", mode)
     fun setMuted(on: Boolean) = mpv.setPropertyString("mute", if (on) "yes" else "no")

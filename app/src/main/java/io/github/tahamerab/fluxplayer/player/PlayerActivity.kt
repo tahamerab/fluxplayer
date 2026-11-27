@@ -58,6 +58,12 @@ import io.github.tahamerab.fluxplayer.ui.player.PlayerQuickToolsStrip
 import io.github.tahamerab.fluxplayer.ui.player.PlayerTopBar
 import io.github.tahamerab.fluxplayer.ui.player.SeekHud
 import io.github.tahamerab.fluxplayer.ui.player.VolumeSplit
+import io.github.tahamerab.fluxplayer.ui.player.AudioEqualizerSheet
+import io.github.tahamerab.fluxplayer.ui.player.OnlineSubtitleSheet
+import io.github.tahamerab.fluxplayer.ui.player.SubtitleBandGestures
+import io.github.tahamerab.fluxplayer.ui.player.SubtitleStyleSheet
+import io.github.tahamerab.fluxplayer.ui.player.SubtitleSyncOverlay
+import io.github.tahamerab.fluxplayer.subs.SubtitleMemory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -136,7 +142,7 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
-private enum class Sheet { NONE, TRACKS, SPEED, AUDIO, MORE, BOOKMARKS, TRIM, MENU, QUEUE, CHAPTERS }
+private enum class Sheet { NONE, TRACKS, SPEED, AUDIO, MORE, BOOKMARKS, TRIM, MENU, QUEUE, CHAPTERS, STYLE }
 
 private data class MeterState(val isVolume: Boolean, val percent: Int, val fraction: Float, val boost: Boolean)
 
@@ -169,6 +175,9 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     var nightMode by remember { mutableStateOf(false) }
     var eqPreset by remember { mutableStateOf("Flat") }
     var eqCustom by remember { mutableStateOf<List<Int>?>(null) }
+    var bassBoost by remember { mutableStateOf(FluxSettings.current().bassBoost) }
+    var virtualizer by remember { mutableStateOf(FluxSettings.current().virtualizer) }
+    var showSyncOverlay by remember { mutableStateOf(false) }
     var abA by remember { mutableStateOf<Double?>(null) }
     var abB by remember { mutableStateOf<Double?>(null) }
     var baseSpeed by remember { mutableStateOf(1.0) }
@@ -269,12 +278,52 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
         if (uri != null) materialize(uri, "audio")?.let { engine.addAudioFile(it) }
     }
 
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "custom.ttf"
+                val dir = File(context.filesDir, "sub-fonts").apply { mkdirs() }
+                val out = File(dir, name)
+                context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+                engine.setSubFontsDir(dir.absolutePath)
+                val base = name.substringBeforeLast('.')
+                engine.setSubFont(base)
+                FluxSettings.setCustomSubFont(name)
+                FluxSettings.setSubFont(base)
+                Toast.makeText(context, "Font installed: $name", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Apply the persisted Phase 3 subtitle style + auto-load a remembered online subtitle.
+    LaunchedEffect(Unit) {
+        val st = FluxSettings.current()
+        engine.setSubFont(st.subFont)
+        if (st.customSubFont.isNotBlank()) {
+            val dir = File(context.filesDir, "sub-fonts")
+            if (dir.exists()) engine.setSubFontsDir(dir.absolutePath)
+        }
+        engine.setSubItalic(st.subItalic)
+        engine.setSubShadowOffset(st.subShadow.toDouble())
+        engine.setSubAlignX(st.subAlignX)
+        engine.setSubAlignY(st.subAlignY)
+        engine.setSubAssOverride(st.subAssOverride)
+        if (st.subBgEnabled) {
+            val a = (st.subBgOpacity * 255).toInt().coerceIn(0, 255)
+            engine.setSubBackColor("0x%02x000000".format(a))
+        }
+        delay(900)
+        SubtitleMemory.pathFor(context, mediaKey)?.let { engine.addSubFile(it) }
+    }
+
     fun applyDsp() {
         val chain = if (eqCustom != null) {
             val gains = eqCustom!!
             val eq = gains.mapIndexed { i, g -> "equalizer=f=${AudioDsp.EQ_BANDS[i]}:width_type=o:width=1.2:g=$g" }.joinToString(":")
-            if (nightMode) "lavfi=[acompressor=threshold=0.089:ratio=9:attack=200:release=1000:makeup=8,$eq]" else "lavfi=[$eq]"
-        } else AudioDsp.buildChain(nightMode, eqPreset)
+            val base = if (nightMode) "lavfi=[acompressor=threshold=0.089:ratio=9:attack=200:release=1000:makeup=8,$eq]" else "lavfi=[$eq]"
+            val extras = AudioDsp.extraFilters(bassBoost, virtualizer)
+            if (extras.isEmpty()) base else base.dropLast(1) + "," + extras.joinToString(",") + "]"
+        } else AudioDsp.buildChain(nightMode, eqPreset, bassBoost, virtualizer)
         engine.setAudioFilters(chain)
     }
 
@@ -351,9 +400,11 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                     .pointerInput(locked) {
                         if (locked) return@pointerInput
                         var totalDx = 0f; var totalDy = 0f; var mode = 0
+                        var dragStartY = 0f
                         var startBrightness = 0.5f; var startVolumePercent = 100f
                         detectDragGestures(
-                            onDragStart = {
+                            onDragStart = { startPos ->
+                                dragStartY = startPos.y
                                 totalDx = 0f; totalDy = 0f; mode = 0
                                 startBrightness = when {
                                     activity.window.attributes.screenBrightness >= 0 -> activity.window.attributes.screenBrightness
@@ -367,7 +418,14 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                                 change.consume()
                                 totalDx += drag.x; totalDy += drag.y
                                 if (mode == 0 && (abs(totalDx) > 24 || abs(totalDy) > 24)) {
-                                    mode = if (abs(totalDx) > abs(totalDy)) 1 else if (change.position.x < size.width / 2) 2 else 3
+                                    mode = when {
+                                        // Drags starting in the subtitle band belong to the subtitle gestures.
+                                        FluxSettings.current().subGestures &&
+                                            dragStartY > size.height * 0.70f && dragStartY < size.height * 0.90f -> 4
+                                        abs(totalDx) > abs(totalDy) -> 1
+                                        change.position.x < size.width / 2 -> 2
+                                        else -> 3
+                                    }
                                 }
                                 when (mode) {
                                     1 -> {
@@ -466,6 +524,20 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                 )
             }
             // Frame-accurate scrub HUD: target [+delta] + chapter title
+            if (!locked && FluxSettings.current().subGestures) {
+                SubtitleBandGestures(
+                    engine = engine,
+                    onHud = { pillText = it },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 118.dp).fillMaxWidth().height(92.dp)
+                )
+            }
+            if (showSyncOverlay && !locked) {
+                SubtitleSyncOverlay(
+                    engine = engine,
+                    onClose = { showSyncOverlay = false },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 56.dp)
+                )
+            }
             seekPreview?.let { target ->
                 val chapterTitle = state.chapters.lastOrNull { it.timeSec <= target }?.title
                 SeekHud(
@@ -710,16 +782,27 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                 }
                 Sheet.TRACKS -> TracksSheet(
                     engine = engine, title = title,
+                    source = PlayerController.currentSource, mediaKey = mediaKey,
                     onLoadSub = { subPicker.launch(arrayOf("text/*", "application/*", "*/*")) },
                     onLoadAudio = { audioPicker.launch(arrayOf("audio/*")) },
-                    onOnlineSubLoaded = { file -> transcript = SubtitleTools.parse(file) }
+                    onOnlineSubLoaded = { file -> transcript = SubtitleTools.parse(file) },
+                    onOpenStyle = { sheet = Sheet.STYLE },
+                    onOpenSync = { showSyncOverlay = true; sheet = Sheet.NONE }
+                )
+                Sheet.STYLE -> SubtitleStyleSheet(
+                    engine = engine,
+                    onImportFont = { fontPicker.launch(arrayOf("font/*", "application/octet-stream", "*/*")) }
                 )
                 Sheet.SPEED -> SpeedSheet(engine = engine, onPick = { baseSpeed = it })
-                Sheet.AUDIO -> AudioSheet(
-                    nightMode = nightMode, eqPreset = eqPreset, eqCustom = eqCustom, engine = engine,
+                Sheet.AUDIO -> AudioEqualizerSheet(
+                    nightMode = nightMode, eqPreset = eqPreset, eqCustom = eqCustom,
+                    bassBoost = bassBoost, virtualizer = virtualizer,
                     onNight = { nightMode = it; applyDsp() },
                     onPreset = { eqPreset = it; eqCustom = null; applyDsp() },
-                    onCustom = { gains -> eqCustom = gains; applyDsp() }
+                    onCustom = { gains -> eqCustom = gains; applyDsp() },
+                    onBass = { bassBoost = it; FluxSettings.setBassBoost(it); applyDsp() },
+                    onVirtualizer = { virtualizer = it; FluxSettings.setVirtualizer(it); applyDsp() },
+                    onLoadAudio = { audioPicker.launch(arrayOf("audio/*")) }
                 )
                 Sheet.BOOKMARKS -> Column(Modifier.padding(16.dp)) {
                     Text("Bookmarks", style = MaterialTheme.typography.titleMedium)
@@ -836,7 +919,11 @@ private fun MxMenuSheet(
     }
 }
 @Composable
-private fun TracksSheet(engine: MpvEngine, title: String, onLoadSub: () -> Unit, onLoadAudio: () -> Unit, onOnlineSubLoaded: (File) -> Unit) {
+private fun TracksSheet(
+    engine: MpvEngine, title: String, source: String, mediaKey: String,
+    onLoadSub: () -> Unit, onLoadAudio: () -> Unit, onOnlineSubLoaded: (File) -> Unit,
+    onOpenStyle: () -> Unit, onOpenSync: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tracks by remember { mutableStateOf<List<TrackInfo>>(emptyList()) }
@@ -866,6 +953,10 @@ private fun TracksSheet(engine: MpvEngine, title: String, onLoadSub: () -> Unit,
         Row {
             TextButton(onClick = onLoadSub) { Text("+ Load file…") }
             TextButton(onClick = { showOnline = true }) { Text("🌐 Search online (OpenSubtitles)…") }
+        }
+        Row {
+            TextButton(onClick = onOpenStyle) { Text("🎨 Full subtitle style…") }
+            TextButton(onClick = onOpenSync) { Text("⏱ Sync overlay") }
         }
         Spacer(Modifier.height(8.dp))
         Text("Subtitle delay: ${"%.1f".format(subDelay)}s", style = MaterialTheme.typography.bodyMedium)
@@ -902,8 +993,11 @@ private fun TracksSheet(engine: MpvEngine, title: String, onLoadSub: () -> Unit,
     }
 
     if (showOnline) {
-        OnlineSubDialog(
+        OnlineSubtitleSheet(
             defaultQuery = title.substringBeforeLast('.').replace(Regex("[._-]"), " "),
+            source = source,
+            mediaKey = mediaKey,
+            videoPath = source.takeUnless { it.startsWith("http") || it.startsWith("content://") },
             onDismiss = { showOnline = false },
             onDownloaded = { file ->
                 engine.addSubFile(file.absolutePath)
@@ -913,52 +1007,6 @@ private fun TracksSheet(engine: MpvEngine, title: String, onLoadSub: () -> Unit,
             }
         )
     }
-}
-
-@Composable
-private fun OnlineSubDialog(defaultQuery: String, onDismiss: () -> Unit, onDownloaded: (File) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf(defaultQuery) }
-    var lang by remember { mutableStateOf("ara") }
-    var results by remember { mutableStateOf<List<OnlineSubResult>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Online subtitles — OpenSubtitles") },
-        text = {
-            Column {
-                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Movie / episode name") }, singleLine = true)
-                Row(Modifier.padding(vertical = 6.dp)) {
-                    listOf("ara" to "العربية", "eng" to "English", "fre" to "Français", "all" to "All").forEach { (id, name) ->
-                        FilterChip(selected = lang == id, onClick = { lang = id }, label = { Text(name) })
-                        Spacer(Modifier.width(6.dp))
-                    }
-                }
-                Button(onClick = {
-                    searching = true
-                    scope.launch { results = OnlineSubtitles.search(query, lang); searching = false; searched = true }
-                }) { Text(if (searching) "Searching…" else "Search") }
-                if (searched && results.isEmpty() && !searching) {
-                    Text("No subtitles found. Try the exact movie name + year.", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-                }
-                LazyColumn(Modifier.heightIn(max = 260.dp)) {
-                    items(results) { r ->
-                        TextButton(onClick = {
-                            scope.launch {
-                                val file = OnlineSubtitles.download(context, r)
-                                if (file != null) onDownloaded(file)
-                                else Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
-                            }
-                        }) { Text("⬇ ${r.SubFileName} (${r.LanguageName})") }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
 }
 
 @Composable
@@ -973,44 +1021,6 @@ private fun SpeedSheet(engine: MpvEngine, onPick: (Double) -> Unit) {
             Text("Pitch correction", modifier = Modifier.weight(1f))
             Switch(checked = pitch, onCheckedChange = { pitch = it; engine.setPitchCorrection(it) })
         }
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-@Composable
-private fun AudioSheet(
-    nightMode: Boolean, eqPreset: String, eqCustom: List<Int>?, engine: MpvEngine,
-    onNight: (Boolean) -> Unit, onPreset: (String) -> Unit, onCustom: (List<Int>) -> Unit
-) {
-    Column(Modifier.padding(16.dp)) {
-        Text("Audio engineering", style = MaterialTheme.typography.titleMedium)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Night Mode (dialogue boost / DRC)", modifier = Modifier.weight(1f))
-            Switch(checked = nightMode, onCheckedChange = onNight)
-        }
-        Text("Equalizer presets", style = MaterialTheme.typography.bodyMedium)
-        AudioDsp.EQ_PRESETS.keys.forEach { name ->
-            TextButton(onClick = { onPreset(name) }) { Text((if (name == eqPreset && eqCustom == null) "✓ " else "") + name) }
-        }
-        Text("Custom 5-band EQ (dB)", style = MaterialTheme.typography.bodyMedium)
-        var gains by remember(eqCustom) { mutableStateOf(eqCustom ?: listOf(0, 0, 0, 0, 0)) }
-        AudioDsp.EQ_BANDS.forEachIndexed { i, hz ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${hz}Hz", modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodySmall)
-                Slider(
-                    value = gains[i].toFloat(),
-                    onValueChange = { v ->
-                        gains = gains.toMutableList().also { it[i] = v.toInt() }
-                        onCustom(gains)
-                    },
-                    valueRange = -12f..12f, modifier = Modifier.weight(1f)
-                )
-                Text("${gains[i]}", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        var vol by remember { mutableStateOf(engine.state.value.volume) }
-        Text("Volume boost: $vol% (up to 300%)", style = MaterialTheme.typography.bodyMedium)
-        Slider(value = vol.toFloat(), onValueChange = { vol = it.toInt(); engine.setVolume(it.toInt()) }, valueRange = 0f..300f)
         Spacer(Modifier.height(12.dp))
     }
 }

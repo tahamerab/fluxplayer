@@ -231,6 +231,16 @@ object PlayerController {
         when (action) {
             PlaybackService.ACTION_TOGGLE -> eng.togglePause()
             PlaybackService.ACTION_STOP -> stopPlayback(context)
+            PlaybackService.ACTION_NEXT -> playNext(manual = true)
+            PlaybackService.ACTION_PREV -> playPrevious()
         }
     }
+
+    // --- MediaSession entry points (Phase 3) ---
+    fun mediaPlay() { engine?.setPaused(false) }
+    fun mediaPause() { engine?.setPaused(true) }
+    fun mediaNext() { playNext(manual = true) }
+    fun mediaPrevious() { playPrevious() }
+    fun mediaSeekTo(sec: Double) { engine?.seekAbsolute(sec) }
+    fun mediaStop(context: Context) { stopPlayback(context) }
 }

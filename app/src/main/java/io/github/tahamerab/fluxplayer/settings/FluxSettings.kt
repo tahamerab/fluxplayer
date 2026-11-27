@@ -26,7 +26,21 @@ data class SettingsState(
     val seekSensitivity: Float = 1.0f,   // multiplier for horizontal scrub distance
     val lockMode: String = "standard",   // standard | kids
     val kidsTouchEffects: Boolean = true,
-    val showRemainingTime: Boolean = false
+    val showRemainingTime: Boolean = false,
+    // --- Phase 3 subtitle & audio preferences ---
+    val subFont: String = "sans-serif",
+    val customSubFont: String = "",
+    val subItalic: Boolean = false,
+    val subShadow: Int = 0,
+    val subAlignX: String = "center",
+    val subAlignY: String = "bottom",
+    val subAssOverride: String = "no",   // no | scale | force | strip
+    val subBgEnabled: Boolean = false,
+    val subBgOpacity: Float = 0.5f,
+    val onlineSubLangs: Set<String> = setOf("ara", "eng"),
+    val subGestures: Boolean = true,
+    val bassBoost: Int = 0,              // 0..100
+    val virtualizer: Int = 0             // 0..100
 )
 
 /** Small persisted settings store (SharedPreferences + StateFlow for instant UI updates). */
@@ -60,7 +74,20 @@ object FluxSettings {
             seekSensitivity = prefs!!.getFloat("seek_sensitivity", 1.0f),
             lockMode = prefs!!.getString("lock_mode", "standard") ?: "standard",
             kidsTouchEffects = prefs!!.getBoolean("kids_touch_effects", true),
-            showRemainingTime = prefs!!.getBoolean("show_remaining", false)
+            showRemainingTime = prefs!!.getBoolean("show_remaining", false),
+            subFont = prefs!!.getString("sub_font", "sans-serif") ?: "sans-serif",
+            customSubFont = prefs!!.getString("sub_font_custom", "") ?: "",
+            subItalic = prefs!!.getBoolean("sub_italic", false),
+            subShadow = prefs!!.getInt("sub_shadow", 0),
+            subAlignX = prefs!!.getString("sub_align_x", "center") ?: "center",
+            subAlignY = prefs!!.getString("sub_align_y", "bottom") ?: "bottom",
+            subAssOverride = prefs!!.getString("sub_ass_override", "no") ?: "no",
+            subBgEnabled = prefs!!.getBoolean("sub_bg_enabled", false),
+            subBgOpacity = prefs!!.getFloat("sub_bg_opacity", 0.5f),
+            onlineSubLangs = prefs!!.getStringSet("online_sub_langs", setOf("ara", "eng")) ?: setOf("ara", "eng"),
+            subGestures = prefs!!.getBoolean("sub_gestures", true),
+            bassBoost = prefs!!.getInt("bass_boost", 0),
+            virtualizer = prefs!!.getInt("virtualizer", 0)
         )
     }
 
@@ -87,6 +114,19 @@ object FluxSettings {
             ?.putString("lock_mode", new.lockMode)
             ?.putBoolean("kids_touch_effects", new.kidsTouchEffects)
             ?.putBoolean("show_remaining", new.showRemainingTime)
+            ?.putString("sub_font", new.subFont)
+            ?.putString("sub_font_custom", new.customSubFont)
+            ?.putBoolean("sub_italic", new.subItalic)
+            ?.putInt("sub_shadow", new.subShadow)
+            ?.putString("sub_align_x", new.subAlignX)
+            ?.putString("sub_align_y", new.subAlignY)
+            ?.putString("sub_ass_override", new.subAssOverride)
+            ?.putBoolean("sub_bg_enabled", new.subBgEnabled)
+            ?.putFloat("sub_bg_opacity", new.subBgOpacity)
+            ?.putStringSet("online_sub_langs", new.onlineSubLangs)
+            ?.putBoolean("sub_gestures", new.subGestures)
+            ?.putInt("bass_boost", new.bassBoost)
+            ?.putInt("virtualizer", new.virtualizer)
             ?.apply()
     }
 
@@ -109,5 +149,17 @@ object FluxSettings {
     fun setLockMode(v: String) = update(_state.value.copy(lockMode = v))
     fun setKidsTouchEffects(v: Boolean) = update(_state.value.copy(kidsTouchEffects = v))
     fun setShowRemainingTime(v: Boolean) = update(_state.value.copy(showRemainingTime = v))
+    fun setSubFont(v: String) = update(_state.value.copy(subFont = v))
+    fun setCustomSubFont(v: String) = update(_state.value.copy(customSubFont = v))
+    fun setSubItalic(v: Boolean) = update(_state.value.copy(subItalic = v))
+    fun setSubShadow(v: Int) = update(_state.value.copy(subShadow = v))
+    fun setSubAlignX(v: String) = update(_state.value.copy(subAlignX = v))
+    fun setSubAlignY(v: String) = update(_state.value.copy(subAlignY = v))
+    fun setSubAssOverride(v: String) = update(_state.value.copy(subAssOverride = v))
+    fun setSubBg(enabled: Boolean, opacity: Float) = update(_state.value.copy(subBgEnabled = enabled, subBgOpacity = opacity))
+    fun setOnlineSubLangs(v: Set<String>) = update(_state.value.copy(onlineSubLangs = v))
+    fun setSubGestures(v: Boolean) = update(_state.value.copy(subGestures = v))
+    fun setBassBoost(v: Int) = update(_state.value.copy(bassBoost = v))
+    fun setVirtualizer(v: Int) = update(_state.value.copy(virtualizer = v))
     fun current(): SettingsState = _state.value
 }
