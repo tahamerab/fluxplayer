@@ -130,6 +130,7 @@ private fun LibraryScreen() {
     var grid by remember { mutableStateOf(true) }
     var showUrl by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf("date") }
+    var showAllVideos by remember { mutableStateOf(false) }
     var showSort by remember { mutableStateOf(false) }
     var menuItem by remember { mutableStateOf<MediaItem?>(null) }
     var propsItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -171,15 +172,6 @@ private fun LibraryScreen() {
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
         )
         val buckets = remember(items) { items.map { it.bucket }.distinct().sorted() }
-        if (buckets.size > 1) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                FilterChip(selected = bucket == null, onClick = { bucket = null }, label = { Text("All") })
-                buckets.take(5).forEach { b ->
-                    Spacer(Modifier.width(6.dp))
-                    FilterChip(selected = bucket == b, onClick = { bucket = if (bucket == b) null else b }, label = { Text(b, maxLines = 1) })
-                }
-            }
-        }
         // Resume banner
         val resume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
         if (resume != null) {
@@ -226,6 +218,50 @@ private fun LibraryScreen() {
             val start = if (FluxSettings.current().resumeMode == "always")
                 historyByKey[item.mediaKey]?.takeIf { !it.completed }?.positionMs ?: 0 else 0
             context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, start))
+        }
+        if (bucket == null && !showAllVideos && query.isBlank()) {
+            // MX-style home: folders first, like MX Player
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxSize()) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showAllVideos = true }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Movie, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(42.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text("All videos", style = MaterialTheme.typography.titleMedium)
+                            Text("${items.size} videos", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                items(buckets) { b ->
+                    val inB = items.filter { it.bucket == b }
+                    val hasNew = inB.any { System.currentTimeMillis() - it.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000 }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { bucket = b }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Folder, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(42.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(b, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${inB.size} videos · ${fmtSize(inB.sumOf { it.sizeBytes })}", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (hasNew) {
+                            Text("NEW", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.background(Color(0xFF03A9F4), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
+        if (bucket != null || showAllVideos) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { bucket = null; showAllVideos = false }) { Icon(Icons.Filled.ArrowBack, "Back to folders") }
+                Text(bucket ?: "All videos", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (filtered.isEmpty()) {
             Text("No videos found on this device yet.", color = Color.Gray, modifier = Modifier.padding(top = 20.dp))
