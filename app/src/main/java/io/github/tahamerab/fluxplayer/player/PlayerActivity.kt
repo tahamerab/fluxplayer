@@ -108,6 +108,7 @@ private fun fmt(sec: Double): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnterPip: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -173,9 +174,9 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
             factory = { ctx ->
                 SurfaceView(ctx).apply {
                     holder.addCallback(object : android.view.SurfaceHolder.Callback {
-                        override fun surfaceCreated(h: android.view.SurfaceHolder) = PlayerController.attachSurface(h.surface)
+                        override fun surfaceCreated(h: android.view.SurfaceHolder) { PlayerController.attachSurface(h.surface) }
                         override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) {}
-                        override fun surfaceDestroyed(h: android.view.SurfaceHolder) = PlayerController.detachSurface()
+                        override fun surfaceDestroyed(h: android.view.SurfaceHolder) { PlayerController.detachSurface() }
                     })
                 }
             },
