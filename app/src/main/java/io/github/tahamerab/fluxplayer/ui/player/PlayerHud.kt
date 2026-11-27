@@ -32,6 +32,7 @@ fun PlayerTopBar(
     clockText: String,
     batteryPct: Int,
     decoderLabel: String,
+    landscape: Boolean = true,
     onBack: () -> Unit,
     onDecoder: () -> Unit,
     onAudio: () -> Unit,
@@ -43,14 +44,14 @@ fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White) }
-        Text(title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, color = Color.White, maxLines = if (landscape) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (clockText.isNotEmpty()) Text(clockText, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
         if (batteryPct in 0..100) Text(" 🔋$batteryPct%", color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
+        IconButton(onClick = onAudio) { Icon(Icons.Filled.Audiotrack, "Audio track", tint = Color.White) }
+        IconButton(onClick = onSubtitles) { Icon(Icons.Filled.Subtitles, "Subtitles", tint = Color.White) }
         TextButton(onClick = onDecoder) {
             Text(decoderLabel, color = MxBlueLight, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         }
-        IconButton(onClick = onAudio) { Icon(Icons.Filled.Audiotrack, "Audio track", tint = Color.White) }
-        IconButton(onClick = onSubtitles) { Icon(Icons.Filled.Subtitles, "Subtitles", tint = Color.White) }
         IconButton(onClick = onMenu) { Icon(Icons.Filled.MoreVert, "Menu", tint = Color.White) }
     }
 }
@@ -78,16 +79,21 @@ fun PlayerBottomBar(
     onNext: () -> Unit,
     onAspect: () -> Unit,
     onRotate: () -> Unit,
-    onToggleQuickTools: () -> Unit
+    onToggleQuickTools: () -> Unit,
+    onPip: () -> Unit = {},
+    seekBelow: Boolean = false,
+    seekStyle: String = "material",
+    showElapsed: Boolean = true
 ) {
-    Column(
-        Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp)
-    ) {
+    @Composable
+    fun SeekRow() {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(fmt(timePosSec), color = Color.White, style = MaterialTheme.typography.bodySmall)
+            if (showElapsed) {
+                Text(fmt(timePosSec), color = Color.White, style = MaterialTheme.typography.bodySmall)
+            }
             PlayerSeekBar(
                 positionSec = timePosSec, durationSec = durationSec, bufferedSec = bufferedSec,
-                chapters = chapters, onSeek = onSeek,
+                chapters = chapters, onSeek = onSeek, style = seekStyle,
                 modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
             )
             Text(
@@ -96,20 +102,29 @@ fun PlayerBottomBar(
                 modifier = Modifier.clickable { onToggleRemaining() }
             )
         }
+    }
+    @Composable
+    fun ButtonsRow() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(48.dp).combinedClickable(onClick = onLock, onLongClick = onLockLongPress),
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Filled.LockOpen, "Lock (long-press: lock type)", tint = Color.White) }
+            IconButton(onClick = onPip) { Icon(Icons.Filled.PictureInPictureAlt, "Mini / PiP", tint = Color.White) }
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = onPrev) { Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White) }
-            IconButton(onClick = onPlayPause) {
-                Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Play/Pause", tint = Color.White)
+            IconButton(onClick = onPlayPause, modifier = Modifier.size(56.dp)) {
+                Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Play/Pause", tint = Color.White, modifier = Modifier.size(34.dp))
             }
             IconButton(onClick = onNext) { Icon(Icons.Filled.SkipNext, "Next", tint = Color.White) }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onAspect) { Icon(Icons.Filled.AspectRatio, "Aspect ratio", tint = Color.White) }
             IconButton(onClick = onRotate) { Icon(Icons.Filled.ScreenRotation, "Rotate", tint = Color.White) }
-            IconButton(onClick = onToggleQuickTools) { Icon(Icons.Filled.Tune, "Quick tools", tint = Color.White) }
         }
+    }
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        if (seekBelow) { ButtonsRow(); SeekRow() } else { SeekRow(); ButtonsRow() }
     }
 }

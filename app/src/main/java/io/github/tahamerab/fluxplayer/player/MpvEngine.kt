@@ -115,7 +115,8 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun stop() = mpv.command(arrayOf("stop"))
     fun setPaused(paused: Boolean) = mpv.setPropertyBoolean("pause", paused)
     fun togglePause() = setPaused(!(_state.value.paused))
-    fun seekAbsolute(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "absolute", "exact"))
+    fun seekAbsolute(seconds: Double, fast: Boolean = false) =
+        mpv.command(arrayOf("seek", seconds.toString(), "absolute", if (fast) "keyframes" else "exact"))
     fun seekRelative(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "relative", "exact"))
     fun setSpeed(speed: Double) = mpv.setPropertyDouble("speed", speed)
     fun setVolume(volume: Int) = mpv.setPropertyInt("volume", volume.coerceIn(0, 200))

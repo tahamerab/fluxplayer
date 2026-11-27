@@ -36,8 +36,11 @@ fun PlayerSeekBar(
     bufferedSec: Double,
     chapters: List<Chapter> = emptyList(),
     onSeek: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    style: String = "material"
 ) {
+    val trackH = if (style == "flat") 2.5.dp else 3.dp
+    val thumbSize = if (style == "flat") 10.dp else 13.dp
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val played = if (durationSec > 0) (positionSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
     val buffered = if (durationSec > 0) (bufferedSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
@@ -59,9 +62,9 @@ fun PlayerSeekBar(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF555555)))
-        Box(Modifier.fillMaxWidth(buffered).height(3.dp).background(Color(0xFF9E9E9E)))
-        Box(Modifier.fillMaxWidth(shown).height(3.dp).background(MxBlue))
+        Box(Modifier.fillMaxWidth().height(trackH).background(Color(0xFF555555)))
+        Box(Modifier.fillMaxWidth(buffered).height(trackH).background(Color(0xFF9E9E9E)))
+        Box(Modifier.fillMaxWidth(shown).height(trackH).background(MxBlue))
         // Chapter ticks
         if (durationSec > 0) {
             chapters.forEach { ch ->
@@ -74,7 +77,7 @@ fun PlayerSeekBar(
             }
         }
         Box(Modifier.fillMaxWidth(shown), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.size(13.dp).clip(CircleShape).background(MxBlue))
+            Box(Modifier.size(thumbSize).clip(CircleShape).background(MxBlue))
         }
         if (dragFraction != null) {
             Text(fmt(shown * durationSec), color = Color.White, style = MaterialTheme.typography.labelSmall,

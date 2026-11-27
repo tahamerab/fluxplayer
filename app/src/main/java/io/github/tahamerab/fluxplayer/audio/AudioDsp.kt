@@ -6,7 +6,7 @@ package io.github.tahamerab.fluxplayer.audio
  * Equalizer = 5-band biquad chain with named presets. Both can be combined.
  */
 object AudioDsp {
-    val EQ_BANDS = listOf(60, 250, 1000, 4000, 12000)
+    val EQ_BANDS = listOf(60, 230, 910, 3600, 14000)
 
     val EQ_PRESETS: Map<String, List<Int>> = mapOf(
         "Flat" to listOf(0, 0, 0, 0, 0),
@@ -32,10 +32,18 @@ object AudioDsp {
         return out
     }
 
-    fun buildChain(nightMode: Boolean, presetName: String, bassBoost: Int = 0, virtualizer: Int = 0): String {
+    /** Reverb via lavfi aecho: 0 = off, 1 = Room, 2 = Hall, 3 = Cathedral. */
+    fun reverbFilter(reverb: Int): String? = when (reverb) {
+        1 -> "aecho=0.8:0.7:60:0.4"
+        2 -> "aecho=0.8:0.75:120|90:0.45|0.3"
+        3 -> "aecho=0.85:0.8:220|160|110:0.5|0.35|0.22"
+        else -> null
+    }
+
+    fun buildChain(nightMode: Boolean, presetName: String, bassBoost: Int = 0, virtualizer: Int = 0, customGains: List<Int>? = null, reverb: Int = 0): String {
         val parts = mutableListOf<String>()
         if (nightMode) parts += NIGHT_FILTER
-        val gains = EQ_PRESETS[presetName] ?: EQ_PRESETS.getValue("Flat")
+        val gains = customGains ?: EQ_PRESETS[presetName] ?: EQ_PRESETS.getValue("Flat")
         if (gains.any { it != 0 }) {
             val eq = gains.mapIndexed { i, g ->
                 "equalizer=f=${EQ_BANDS[i]}:width_type=o:width=1.2:g=$g"
@@ -43,7 +51,7 @@ object AudioDsp {
             parts += eq
         }
         parts += extraFilters(bassBoost, virtualizer)
-        if (parts.isEmpty()) return ""
+        reverbFilter(reverb)?.let { parts += it }
         return "lavfi=[" + parts.joinToString(",") + "]"
     }
 }

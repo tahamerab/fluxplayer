@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 
 import android.content.Context
 import android.media.AudioManager
@@ -87,8 +88,13 @@ fun SeekHud(targetSec: Double, deltaSec: Double, chapterTitle: String?, modifier
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            "${fmtHms(targetSec)}  [$sign${fmtHms(deltaSec)}]",
-            color = Color.White, style = MaterialTheme.typography.titleLarge
+            fmtHms(targetSec),
+            color = Color.White, style = MaterialTheme.typography.headlineMedium,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+        )
+        Text(
+            "[$sign${fmtHms(deltaSec)}]",
+            color = Color(0xFFBDBDBD), style = MaterialTheme.typography.titleMedium
         )
         if (!chapterTitle.isNullOrBlank()) {
             Text(chapterTitle, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
@@ -141,8 +147,11 @@ fun DoubleTapRipple(side: Int, totalSeconds: Int, tick: Int, modifier: Modifier 
 fun SubtitleBandGestures(
     engine: io.github.tahamerab.fluxplayer.player.MpvEngine,
     onHud: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hSeekEnabled: Boolean = true,
+    pinchEnabled: Boolean = true
 ) {
+    var subScale by remember { mutableFloatStateOf(1f) }
     var totalDx by remember { mutableFloatStateOf(0f) }
     var totalDy by remember { mutableFloatStateOf(0f) }
     var startPos by remember { mutableIntStateOf(100) }
@@ -154,7 +163,7 @@ fun SubtitleBandGestures(
                     startPos = engine.subPos()
                 },
                 onDragEnd = {
-                    if (kotlin.math.abs(totalDx) > 60f && kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)) {
+                    if (hSeekEnabled && kotlin.math.abs(totalDx) > 60f && kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)) {
                         if (totalDx > 0) { engine.subSeek(1); onHud("⏭ Next subtitle line") }
                         else { engine.subSeek(-1); onHud("⏮ Previous subtitle line") }
                     }
@@ -171,5 +180,16 @@ fun SubtitleBandGestures(
                 }
             )
         }
+        .then(
+            if (pinchEnabled) Modifier.pointerInput(engine) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    if (zoom != 1f) {
+                        subScale = (subScale * zoom).coerceIn(0.5f, 3f)
+                        engine.setSubScale(subScale.toDouble())
+                        onHud("Subtitle size ${(subScale * 100).toInt()}%")
+                    }
+                }
+            } else Modifier
+        )
     )
 }

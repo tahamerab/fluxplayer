@@ -49,6 +49,20 @@ class PlaybackService : Service() {
     private lateinit var mediaSession: MediaSession
     private lateinit var audioManager: AudioManager
     private var focusRequest: AudioFocusRequest? = null
+    // Headset button multi-press detection (double = Next, triple = Previous).
+    private var pressCount = 0
+    private var pressHandler: Handler? = null
+    private val pressRunnable = Runnable {
+        when (pressCount) {
+            1 -> {
+                val paused = runCatching { PlayerController.engine().state.value.paused }.getOrDefault(true)
+                if (paused) PlayerController.mediaPlay() else PlayerController.mediaPause()
+            }
+            2 -> PlayerController.mediaNext()
+            else -> if (pressCount >= 3) PlayerController.mediaPrevious()
+        }
+        pressCount = 0
+    }
     private var resumeOnGain = false
     private var ducked = false
     private var preDuckVolume = 100.0
@@ -86,6 +100,7 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AudioManager::class.java)
+        pressHandler = Handler(Looper.getMainLooper())
         mediaSession = MediaSession(this, "FluxPlayer")
         mediaSession.setCallback(object : MediaSession.Callback() {
             override fun onPlay() = PlayerController.mediaPlay()
@@ -94,6 +109,34 @@ class PlaybackService : Service() {
             override fun onSkipToPrevious() = PlayerController.mediaPrevious()
             override fun onSeekTo(pos: Long) = PlayerController.mediaSeekTo(pos / 1000.0)
             override fun onStop() = PlayerController.mediaStop(this@PlaybackService)
+
+            /**
+             * Headset / Bluetooth button multi-press: a single press toggles
+             * play/pause (after a short window), a double press skips to Next
+             * and a triple press goes to Previous — the MX convention.
+             */
+            override fun onMediaButtonEvent(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                intent: android.content.Intent
+            ): Boolean {
+                val ev = intent.getParcelableExtra<android.view.KeyEvent>(android.content.Intent.EXTRA_KEY_EVENT)
+                    ?: return super.onMediaButtonEvent(session, controller, intent)
+                if (ev.action != android.view.KeyEvent.ACTION_DOWN) return true
+                return when (ev.keyCode) {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
+                        pressCount++
+                        pressHandler?.removeCallbacks(pressRunnable)
+                        if (pressCount >= 3) pressRunnable.run()
+                        else pressHandler?.postDelayed(pressRunnable, 380)
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { PlayerController.mediaNext(); true }
+                    android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { PlayerController.mediaPrevious(); true }
+                    else -> super.onMediaButtonEvent(session, controller, intent)
+                }
+            }
         }, Handler(Looper.getMainLooper()))
         mediaSession.isActive = true
         requestAudioFocus()

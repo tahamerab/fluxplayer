@@ -44,7 +44,31 @@ data class SettingsState(
     // --- Phase 2.5 (MX redesign) ---
     val classicSwatch: String = "mxblue",
     val appLanguage: String = "system",  // system | en | ar
-    val subCodepage: String = "auto"
+    val subCodepage: String = "auto",
+    // --- Part A: player HUD / drawer / display parity ---
+    val quickShortcuts: Set<String> = setOf("speed", "rotation", "background", "mute", "pip"),
+    val gestureBrightness: Boolean = true,
+    val gestureVolume: Boolean = true,
+    val gestureSeek: Boolean = true,
+    val gestureSpeed: Boolean = true,       // long-press 2x boost
+    val gestureZoom: Boolean = true,
+    val gestureDoubleTapSeek: Boolean = true,
+    val subPinchScale: Boolean = true,
+    val subHSeek: Boolean = true,           // horizontal flick on subtitle band = cue jump
+    val tapAction: String = "ui",           // ui | playpause
+    val autoHideSec: Float = 3.5f,
+    val hudPreset: String = "default",      // default | dark | amoled (player overlay tint)
+    val seekStyle: String = "material",     // material | flat
+    val seekBelowButtons: Boolean = false,
+    val playerOrientation: String = "auto", // auto | video | landscape | portrait
+    val fullscreenMode: String = "auto",    // auto | on | off
+    val showElapsed: Boolean = true,
+    val showClockBattery: Boolean = true,
+    val lockTouchHint: Boolean = true,
+    val fastSeek: Boolean = false,          // keyframe (fast) seeking instead of exact
+    val backToListOnEnd: Boolean = false,
+    val eqEnabled: Boolean = true,
+    val reverb: Int = 0                     // 0 off | 1 room | 2 hall | 3 cathedral
 )
 
 /** Small persisted settings store (SharedPreferences + StateFlow for instant UI updates). */
@@ -94,7 +118,30 @@ object FluxSettings {
             virtualizer = prefs!!.getInt("virtualizer", 0),
             classicSwatch = prefs!!.getString("classic_swatch", "mxblue") ?: "mxblue",
             appLanguage = prefs!!.getString("app_language", "system") ?: "system",
-            subCodepage = prefs!!.getString("sub_codepage", "auto") ?: "auto"
+            subCodepage = prefs!!.getString("sub_codepage", "auto") ?: "auto",
+            quickShortcuts = prefs!!.getStringSet("quick_shortcuts", setOf("speed", "rotation", "background", "mute", "pip")) ?: setOf("speed", "rotation", "background", "mute", "pip"),
+            gestureBrightness = prefs!!.getBoolean("gesture_brightness", true),
+            gestureVolume = prefs!!.getBoolean("gesture_volume", true),
+            gestureSeek = prefs!!.getBoolean("gesture_seek", true),
+            gestureSpeed = prefs!!.getBoolean("gesture_speed", true),
+            gestureZoom = prefs!!.getBoolean("gesture_zoom", true),
+            gestureDoubleTapSeek = prefs!!.getBoolean("gesture_dt_seek", true),
+            subPinchScale = prefs!!.getBoolean("sub_pinch_scale", true),
+            subHSeek = prefs!!.getBoolean("sub_h_seek", true),
+            tapAction = prefs!!.getString("tap_action", "ui") ?: "ui",
+            autoHideSec = prefs!!.getFloat("auto_hide_sec", 3.5f),
+            hudPreset = prefs!!.getString("hud_preset", "default") ?: "default",
+            seekStyle = prefs!!.getString("seek_style", "material") ?: "material",
+            seekBelowButtons = prefs!!.getBoolean("seek_below_buttons", false),
+            playerOrientation = prefs!!.getString("player_orientation", "auto") ?: "auto",
+            fullscreenMode = prefs!!.getString("fullscreen_mode", "auto") ?: "auto",
+            showElapsed = prefs!!.getBoolean("show_elapsed", true),
+            showClockBattery = prefs!!.getBoolean("show_clock_battery", true),
+            lockTouchHint = prefs!!.getBoolean("lock_touch_hint", true),
+            fastSeek = prefs!!.getBoolean("fast_seek", false),
+            backToListOnEnd = prefs!!.getBoolean("back_to_list_on_end", false),
+            eqEnabled = prefs!!.getBoolean("eq_enabled", true),
+            reverb = prefs!!.getInt("reverb", 0)
         )
     }
 
@@ -137,6 +184,29 @@ object FluxSettings {
             ?.putString("classic_swatch", new.classicSwatch)
             ?.putString("app_language", new.appLanguage)
             ?.putString("sub_codepage", new.subCodepage)
+            ?.putStringSet("quick_shortcuts", new.quickShortcuts)
+            ?.putBoolean("gesture_brightness", new.gestureBrightness)
+            ?.putBoolean("gesture_volume", new.gestureVolume)
+            ?.putBoolean("gesture_seek", new.gestureSeek)
+            ?.putBoolean("gesture_speed", new.gestureSpeed)
+            ?.putBoolean("gesture_zoom", new.gestureZoom)
+            ?.putBoolean("gesture_dt_seek", new.gestureDoubleTapSeek)
+            ?.putBoolean("sub_pinch_scale", new.subPinchScale)
+            ?.putBoolean("sub_h_seek", new.subHSeek)
+            ?.putString("tap_action", new.tapAction)
+            ?.putFloat("auto_hide_sec", new.autoHideSec)
+            ?.putString("hud_preset", new.hudPreset)
+            ?.putString("seek_style", new.seekStyle)
+            ?.putBoolean("seek_below_buttons", new.seekBelowButtons)
+            ?.putString("player_orientation", new.playerOrientation)
+            ?.putString("fullscreen_mode", new.fullscreenMode)
+            ?.putBoolean("show_elapsed", new.showElapsed)
+            ?.putBoolean("show_clock_battery", new.showClockBattery)
+            ?.putBoolean("lock_touch_hint", new.lockTouchHint)
+            ?.putBoolean("fast_seek", new.fastSeek)
+            ?.putBoolean("back_to_list_on_end", new.backToListOnEnd)
+            ?.putBoolean("eq_enabled", new.eqEnabled)
+            ?.putInt("reverb", new.reverb)
             ?.apply()
     }
 
@@ -174,5 +244,28 @@ object FluxSettings {
     fun setClassicSwatch(v: String) = update(_state.value.copy(classicSwatch = v))
     fun setAppLanguage(v: String) = update(_state.value.copy(appLanguage = v))
     fun setSubCodepage(v: String) = update(_state.value.copy(subCodepage = v))
+    fun setQuickShortcuts(v: Set<String>) = update(_state.value.copy(quickShortcuts = v))
+    fun setGestureBrightness(v: Boolean) = update(_state.value.copy(gestureBrightness = v))
+    fun setGestureVolume(v: Boolean) = update(_state.value.copy(gestureVolume = v))
+    fun setGestureSeek(v: Boolean) = update(_state.value.copy(gestureSeek = v))
+    fun setGestureSpeed(v: Boolean) = update(_state.value.copy(gestureSpeed = v))
+    fun setGestureZoom(v: Boolean) = update(_state.value.copy(gestureZoom = v))
+    fun setGestureDoubleTapSeek(v: Boolean) = update(_state.value.copy(gestureDoubleTapSeek = v))
+    fun setSubPinchScale(v: Boolean) = update(_state.value.copy(subPinchScale = v))
+    fun setSubHSeek(v: Boolean) = update(_state.value.copy(subHSeek = v))
+    fun setTapAction(v: String) = update(_state.value.copy(tapAction = v))
+    fun setAutoHideSec(v: Float) = update(_state.value.copy(autoHideSec = v))
+    fun setHudPreset(v: String) = update(_state.value.copy(hudPreset = v))
+    fun setSeekStyle(v: String) = update(_state.value.copy(seekStyle = v))
+    fun setSeekBelowButtons(v: Boolean) = update(_state.value.copy(seekBelowButtons = v))
+    fun setPlayerOrientation(v: String) = update(_state.value.copy(playerOrientation = v))
+    fun setFullscreenMode(v: String) = update(_state.value.copy(fullscreenMode = v))
+    fun setShowElapsed(v: Boolean) = update(_state.value.copy(showElapsed = v))
+    fun setShowClockBattery(v: Boolean) = update(_state.value.copy(showClockBattery = v))
+    fun setLockTouchHint(v: Boolean) = update(_state.value.copy(lockTouchHint = v))
+    fun setFastSeek(v: Boolean) = update(_state.value.copy(fastSeek = v))
+    fun setBackToListOnEnd(v: Boolean) = update(_state.value.copy(backToListOnEnd = v))
+    fun setEqEnabled(v: Boolean) = update(_state.value.copy(eqEnabled = v))
+    fun setReverb(v: Int) = update(_state.value.copy(reverb = v))
     fun current(): SettingsState = _state.value
 }

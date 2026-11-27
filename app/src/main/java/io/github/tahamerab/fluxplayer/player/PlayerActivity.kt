@@ -55,6 +55,13 @@ import io.github.tahamerab.fluxplayer.ui.player.KidsLockOverlay
 import io.github.tahamerab.fluxplayer.ui.player.PlayerBottomBar
 import io.github.tahamerab.fluxplayer.ui.player.PlayerEdgeMeter
 import io.github.tahamerab.fluxplayer.ui.player.PlayerQuickToolsStrip
+import io.github.tahamerab.fluxplayer.ui.player.ShortcutsChecklist
+import io.github.tahamerab.fluxplayer.ui.player.quickToolIcon
+import io.github.tahamerab.fluxplayer.ui.player.quickToolLabel
+import io.github.tahamerab.fluxplayer.ui.player.QUICK_TOOL_ORDER
+import io.github.tahamerab.fluxplayer.ui.player.QuickTool
+import io.github.tahamerab.fluxplayer.ui.player.PlayerDrawer
+import io.github.tahamerab.fluxplayer.MainActivity
 import io.github.tahamerab.fluxplayer.ui.player.PlayerTopBar
 import io.github.tahamerab.fluxplayer.ui.player.SeekHud
 import io.github.tahamerab.fluxplayer.ui.player.VolumeSplit
@@ -164,6 +171,10 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     val scope = rememberCoroutineScope()
     val dao = remember { FluxDatabase.get(context).dao() }
     val settings = remember { FluxSettings.current() }
+    val liveSettings by FluxSettings.state.collectAsState()
+    var showDrawer by remember { mutableStateOf(false) }
+    var showShortcutsSheet by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<String?>(null) }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
@@ -237,10 +248,46 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
         }
     }
     LaunchedEffect(controlsVisible, state.paused) {
-        if (controlsVisible && !state.paused && sheet == Sheet.NONE) { delay(3500); controlsVisible = false }
+        if (controlsVisible && !state.paused && sheet == Sheet.NONE && !showDrawer) { delay((liveSettings.autoHideSec * 1000).toLong()); controlsVisible = false }
     }
     LaunchedEffect(pillText) { if (pillText != null) { delay(750); pillText = null } }
     LaunchedEffect(meter) { if (meter != null) { delay(850); meter = null } }
+
+    // Part A: re-apply DSP when the drawer's EQ master switch / reverb changes.
+    LaunchedEffect(liveSettings.eqEnabled, liveSettings.reverb) { applyDsp() }
+
+    // Part A: Display > Screen orientation default.
+    LaunchedEffect(liveSettings.playerOrientation, state.videoWidth) {
+        when (liveSettings.playerOrientation) {
+            "landscape" -> activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "portrait" -> activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            "video" -> if (state.videoWidth > 0) {
+                activity.requestedOrientation = if (state.videoWidth >= state.videoHeight)
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+
+    // Part A: Display > Full screen (auto = follow the interface visibility).
+    LaunchedEffect(liveSettings.fullscreenMode, controlsVisible) {
+        val controller = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val types = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        when (liveSettings.fullscreenMode) {
+            "on" -> controller.hide(types)
+            "off" -> controller.show(types)
+            else -> if (controlsVisible) controller.show(types) else controller.hide(types)
+        }
+    }
+
+    // Part A: Navigation > Back to list when the last queued video ends.
+    LaunchedEffect(state.eofReached) {
+        if (state.eofReached && liveSettings.backToListOnEnd &&
+            PlayerController.queueIndex >= PlayerController.queue.size - 1
+        ) {
+            delay(700)
+            onFinish()
+        }
+    }
     LaunchedEffect(rippleTick) { if (rippleTick > 0) { val t = rippleTick; delay(700); if (rippleTick == t) rippleTick = 0 } }
     LaunchedEffect(Unit) {
         PlayerController.onDecoderEvent = { msg ->
@@ -265,6 +312,9 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     }.getOrNull()
 
     val subPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (PlayerController.queue.size > 1) PlayerController.playNext(manual = true) else onFinish()
+    }
         if (uri != null) materialize(uri, "sub")?.let { path ->
             engine.addSubFile(path)
             transcript = SubtitleTools.parse(File(path))
@@ -318,14 +368,18 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     }
 
     fun applyDsp() {
-        val chain = if (eqCustom != null) {
-            val gains = eqCustom!!
-            val eq = gains.mapIndexed { i, g -> "equalizer=f=${AudioDsp.EQ_BANDS[i]}:width_type=o:width=1.2:g=$g" }.joinToString(":")
-            val base = if (nightMode) "lavfi=[acompressor=threshold=0.089:ratio=9:attack=200:release=1000:makeup=8,$eq]" else "lavfi=[$eq]"
-            val extras = AudioDsp.extraFilters(bassBoost, virtualizer)
-            if (extras.isEmpty()) base else base.dropLast(1) + "," + extras.joinToString(",") + "]"
-        } else AudioDsp.buildChain(nightMode, eqPreset, bassBoost, virtualizer)
-        engine.setAudioFilters(chain)
+        val st = FluxSettings.current()
+        val on = st.eqEnabled
+        engine.setAudioFilters(
+            AudioDsp.buildChain(
+                nightMode = nightMode,
+                presetName = if (on) eqPreset else "Flat",
+                bassBoost = if (on) bassBoost else 0,
+                virtualizer = if (on) virtualizer else 0,
+                customGains = if (on) eqCustom else null,
+                reverb = if (on) st.reverb else 0
+            )
+        )
     }
 
     fun cycleDecoder() {
@@ -369,25 +423,96 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
             modifier = Modifier.fillMaxSize()
         )
 
+    val speedLabelText = "${state.speed}".trimEnd('0').trimEnd('.') + "X"
+    val quickTools = QUICK_TOOL_ORDER.map { id ->
+        QuickTool(
+            id = id, label = quickToolLabel(id), icon = quickToolIcon(id, muted),
+            active = when (id) {
+                "night" -> nightMode
+                "mute" -> muted
+                "loop" -> repeatMode == PlayerController.RepeatMode.ALL || repeatMode == PlayerController.RepeatMode.ONE
+                "shuffle" -> repeatMode == PlayerController.RepeatMode.SHUFFLE
+                "rotation" -> rotateMode != 0
+                "sleep" -> sleepMin > 0
+                else -> false
+            }
+        )
+    }
+    fun runScreenshot() {
+        val dir = File(context.getExternalFilesDir(null), "FluxShots").apply { mkdirs() }
+        val path = File(dir, "shot_${System.currentTimeMillis()}.png").absolutePath
+        engine.screenshotToFile(path, true)
+        Toast.makeText(context, "Frame saved: $path", Toast.LENGTH_SHORT).show()
+    }
+    val onQuickTool: (String) -> Unit = { id ->
+        when (id) {
+            "background" -> onBack()
+            "pip" -> onEnterPip()
+            "equalizer" -> sheet = Sheet.AUDIO
+            "speed" -> sheet = Sheet.SPEED
+            "sleep" -> {
+                sleepMin = when (sleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; 60 -> 90; else -> 0 }
+                pillText = if (sleepMin == 0) "Sleep timer off" else "Sleep in $sleepMin min"
+            }
+            "ab" -> sheet = Sheet.TRIM
+            "loop" -> {
+                repeatMode = when (repeatMode) {
+                    PlayerController.RepeatMode.OFF -> PlayerController.RepeatMode.ALL
+                    PlayerController.RepeatMode.ALL -> PlayerController.RepeatMode.ONE
+                    else -> PlayerController.RepeatMode.OFF
+                }
+                PlayerController.repeatMode = repeatMode
+                pillText = "Loop: $repeatMode"
+            }
+            "shuffle" -> {
+                repeatMode = if (repeatMode == PlayerController.RepeatMode.SHUFFLE)
+                    PlayerController.RepeatMode.OFF else PlayerController.RepeatMode.SHUFFLE
+                PlayerController.repeatMode = repeatMode
+                pillText = if (repeatMode == PlayerController.RepeatMode.SHUFFLE) "Shuffle on" else "Shuffle off"
+            }
+            "night" -> { nightMode = !nightMode; applyDsp() }
+            "mute" -> { muted = !muted; engine.setMuted(muted) }
+            "screenshot" -> runScreenshot()
+            "rotation" -> {
+                rotateMode = (rotateMode + 1) % 4
+                activity.requestedOrientation = when (rotateMode) {
+                    1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    2 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    3 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                pillText = listOf("Rotation: Auto", "Landscape", "Portrait", "Reverse landscape")[rotateMode]
+            }
+        }
+    }
+
         if (!inPip) {
             Box(
                 Modifier.fillMaxSize()
                     .pointerInput(locked) {
                         detectTapGestures(
-                            onTap = { if (!locked) controlsVisible = !controlsVisible },
+                            onTap = {
+                                if (!locked) {
+                                    if (FluxSettings.current().tapAction == "playpause") engine.togglePause()
+                                    else controlsVisible = !controlsVisible
+                                } else if (FluxSettings.current().lockTouchHint) {
+                                    pillText = "Locked \u2014 use the padlock to unlock"
+                                }
+                            },
                             onDoubleTap = { offset ->
                                 if (locked) return@detectTapGestures
                                 val third = size.width / 3f
                                 val step = FluxSettings.current().seekSeconds
                                 val now = System.currentTimeMillis()
+                                val sidesEnabled = FluxSettings.current().gestureDoubleTapSeek
                                 when {
-                                    offset.x < third -> {
+                                    offset.x < third && sidesEnabled -> {
                                         if (dtSide == -1 && now - dtAt < 900) dtTotal += step else dtTotal = step
                                         dtSide = -1; dtAt = now
                                         engine.seekRelative(-step.toDouble())
                                         rippleSide = -1; rippleTotal = dtTotal; rippleTick++
                                     }
-                                    offset.x > third * 2 -> {
+                                    offset.x > third * 2 && sidesEnabled -> {
                                         if (dtSide == 1 && now - dtAt < 900) dtTotal += step else dtTotal = step
                                         dtSide = 1; dtAt = now
                                         engine.seekRelative(step.toDouble())
@@ -430,18 +555,20 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                                 }
                                 when (mode) {
                                     1 -> {
-                                        val delta = (totalDx / size.width) * state.durationSec.coerceAtLeast(0.0) * 0.75 *
-                                            FluxSettings.current().seekSensitivity.toDouble()
-                                        seekPreview = (state.timePosSec + delta).coerceIn(0.0, state.durationSec)
+                                        if (FluxSettings.current().gestureSeek) {
+                                            val delta = (totalDx / size.width) * state.durationSec.coerceAtLeast(0.0) * 0.75 *
+                                                FluxSettings.current().seekSensitivity.toDouble()
+                                            seekPreview = (state.timePosSec + delta).coerceIn(0.0, state.durationSec)
+                                        }
                                     }
-                                    2 -> {
+                                    2 -> if (FluxSettings.current().gestureBrightness) {
                                         val b = (startBrightness - totalDy / size.height).coerceIn(0.02f, 1f)
                                         val lp = activity.window.attributes; lp.screenBrightness = b
                                         activity.window.attributes = lp
                                         brightnessManual = true
                                         meter = MeterState(isVolume = false, percent = (b * 100).toInt(), fraction = b, boost = false)
                                     }
-                                    3 -> {
+                                    3 -> if (FluxSettings.current().gestureVolume) {
                                         val boostOn = FluxSettings.current().volumeBoost
                                         val cap = if (boostOn) 200f else 100f
                                         val pct = (startVolumePercent - (totalDy / size.height) * 200f).coerceIn(0f, cap)
@@ -450,12 +577,13 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                                     }
                                 }
                             },
-                            onDragEnd = { if (mode == 1) seekPreview?.let { engine.seekAbsolute(it) }; seekPreview = null; mode = 0 },
+                            onDragEnd = { if (mode == 1) seekPreview?.let { engine.seekAbsolute(it, FluxSettings.current().fastSeek) }; seekPreview = null; mode = 0 },
                             onDragCancel = { seekPreview = null; mode = 0 }
                         )
                     }
                     .pointerInput(locked) {
                         if (locked) return@pointerInput
+                        if (!FluxSettings.current().gestureSpeed) return@pointerInput
                         awaitPointerEventScope {
                             while (true) {
                                 val down = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.changedToDown() } ?: continue
@@ -482,16 +610,18 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                         detectTransformGestures { centroid, pan, gestureZoom, _ ->
                             if (gestureZoom != 1f) {
                                 if (centroid.y > size.height * 0.66f) {
-                                    subScale = (subScale * gestureZoom).coerceIn(0.5, 2.5)
-                                    engine.setSubScale(subScale)
-                                    pillText = "Subtitle size ${(subScale * 100).toInt()}%"
-                                } else {
+                                    if (FluxSettings.current().subPinchScale) {
+                                        subScale = (subScale * gestureZoom).coerceIn(0.5, 2.5)
+                                        engine.setSubScale(subScale)
+                                        pillText = "Subtitle size ${(subScale * 100).toInt()}%"
+                                    }
+                                } else if (FluxSettings.current().gestureZoom) {
                                     zoomLog2 = (zoomLog2 + kotlin.math.log2(gestureZoom.toDouble())).coerceIn(-2.0, 2.0)
                                     engine.setVideoZoom(zoomLog2)
                                     pillText = "Zoom ${(Math.pow(2.0, zoomLog2) * 100).toInt()}%"
                                 }
                             }
-                            if ((pan.x != 0f || pan.y != 0f) && zoomLog2 > 0.01) {
+                            if ((pan.x != 0f || pan.y != 0f) && zoomLog2 > 0.01 && FluxSettings.current().gestureZoom) {
                                 panX = (panX + pan.x / size.width).coerceIn(-1.0, 1.0)
                                 panY = (panY + pan.y / size.height).coerceIn(-1.0, 1.0)
                                 engine.setVideoPan(panX, panY)
@@ -530,6 +660,8 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                 SubtitleBandGestures(
                     engine = engine,
                     onHud = { pillText = it },
+                    hSeekEnabled = liveSettings.subHSeek,
+                    pinchEnabled = liveSettings.subPinchScale,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 118.dp).fillMaxWidth().height(92.dp)
                 )
             }
@@ -584,74 +716,34 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                         .background(Color(0x66000000), CircleShape)
                 ) { Icon(Icons.Filled.Lock, "Unlock", tint = Color.White) }
             } else if (controlsVisible) {
-                PlayerTopBar(
-                    title = title, clockText = clockText, batteryPct = batteryPct,
-                    decoderLabel = PlayerController.hwdecLabel(hwdecShown),
-                    onBack = onBack,
-                    onDecoder = { cycleDecoder() },
-                    onAudio = { sheet = Sheet.TRACKS },
-                    onSubtitles = { sheet = Sheet.TRACKS },
-                    onMenu = { sheet = Sheet.MENU }
-                )
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                    PlayerTopBar(
+                        title = title,
+                        clockText = if (liveSettings.showClockBattery) clockText else "",
+                        batteryPct = if (liveSettings.showClockBattery) batteryPct else -1,
+                        decoderLabel = PlayerController.hwdecLabel(hwdecShown),
+                        landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+                            android.content.res.Configuration.ORIENTATION_LANDSCAPE,
+                        onBack = onBack,
+                        onDecoder = { cycleDecoder() },
+                        onAudio = { sheet = Sheet.TRACKS },
+                        onSubtitles = { sheet = Sheet.TRACKS },
+                        onMenu = { showDrawer = true }
+                    )
+                    PlayerQuickToolsStrip(
+                        tools = quickTools,
+                        selectedIds = liveSettings.quickShortcuts,
+                        speedLabel = speedLabelText,
+                        onTool = onQuickTool,
+                        onCustomise = { showShortcutsSheet = true }
+                    )
+                }
                 Column(Modifier.align(Alignment.BottomCenter)) {
-                    if (quickOpen) {
-                        PlayerQuickToolsStrip(
-                            loopLabel = when (repeatMode) {
-                                PlayerController.RepeatMode.OFF -> "Off"
-                                PlayerController.RepeatMode.ALL -> "All"
-                                PlayerController.RepeatMode.ONE -> "One"
-                                PlayerController.RepeatMode.SHUFFLE -> "Shuffle"
-                            },
-                            nightOn = nightMode,
-                            muted = muted,
-                            rotateLabel = listOf("Rotate: Auto", "Landscape", "Portrait", "Reverse")[rotateMode],
-                            hasChapters = state.chapters.isNotEmpty(),
-                            speedLabel = "${state.speed}".trimEnd('0').trimEnd('.') + "X",
-                            onBackgroundPlay = { onBack() },
-                            onPip = onEnterPip,
-                            onEqualizer = { sheet = Sheet.AUDIO },
-                            onSpeed = { sheet = Sheet.SPEED },
-                            onSleep = {
-                                sleepMin = when (sleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; 60 -> 90; else -> 0 }
-                                pillText = if (sleepMin == 0) "Sleep timer off" else "Sleep in $sleepMin min"
-                            },
-                            onAbRepeat = { sheet = Sheet.TRIM },
-                            onLoop = {
-                                repeatMode = when (repeatMode) {
-                                    PlayerController.RepeatMode.OFF -> PlayerController.RepeatMode.ALL
-                                    PlayerController.RepeatMode.ALL -> PlayerController.RepeatMode.ONE
-                                    PlayerController.RepeatMode.ONE -> PlayerController.RepeatMode.SHUFFLE
-                                    PlayerController.RepeatMode.SHUFFLE -> PlayerController.RepeatMode.OFF
-                                }
-                                PlayerController.repeatMode = repeatMode
-                                pillText = "Loop: $repeatMode"
-                            },
-                            onNight = { nightMode = !nightMode; applyDsp() },
-                            onMute = { muted = !muted; engine.setMuted(muted) },
-                            onScreenshot = {
-                                val dir = File(context.getExternalFilesDir(null), "FluxShots").apply { mkdirs() }
-                                val path = File(dir, "shot_${System.currentTimeMillis()}.png").absolutePath
-                                engine.screenshotToFile(path, true)
-                                Toast.makeText(context, "Frame saved: $path", Toast.LENGTH_SHORT).show()
-                            },
-                            onRotate = {
-                                rotateMode = (rotateMode + 1) % 4
-                                activity.requestedOrientation = when (rotateMode) {
-                                    1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                    2 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                    3 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                }
-                                pillText = listOf("Rotation: Auto", "Landscape", "Portrait", "Reverse landscape")[rotateMode]
-                            },
-                            onChapters = { sheet = Sheet.CHAPTERS }
-                        )
-                    }
                     PlayerBottomBar(
                         timePosSec = state.timePosSec, durationSec = state.durationSec,
                         bufferedSec = state.bufferedSec, chapters = state.chapters,
                         paused = state.paused, showRemaining = showRemaining,
-                        onSeek = { engine.seekAbsolute(it) },
+                        onSeek = { engine.seekAbsolute(it, liveSettings.fastSeek) },
                         onToggleRemaining = {
                             showRemaining = !showRemaining
                             FluxSettings.setShowRemainingTime(showRemaining)
@@ -667,7 +759,11 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                                 if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
                                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         },
-                        onToggleQuickTools = { quickOpen = !quickOpen }
+                        onToggleQuickTools = { quickOpen = !quickOpen },
+                        onPip = onEnterPip,
+                        seekBelow = liveSettings.seekBelowButtons,
+                        seekStyle = liveSettings.seekStyle,
+                        showElapsed = liveSettings.showElapsed
                     )
                 }
             }
@@ -729,6 +825,153 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
             },
             confirmButton = {},
             dismissButton = { TextButton(onClick = { showLockChooser = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Part A: translucent MX side drawer (opened from the \u22EE menu).
+    val currentItem = PlayerController.queue.getOrNull(PlayerController.queueIndex)
+    val currentSource = currentItem?.source ?: ""
+    val currentTitle = currentItem?.title ?: title
+    PlayerDrawer(
+        visible = showDrawer,
+        landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE,
+        title = currentTitle,
+        source = currentSource,
+        aspectLabel = aspectMode,
+        speedLabel = "${state.speed}".trimEnd('0').trimEnd('.') + "X",
+        eqPreset = eqPreset, eqCustom = eqCustom,
+        bassBoost = bassBoost, virtualizer = virtualizer, nightMode = nightMode,
+        onPreset = { eqPreset = it; eqCustom = null; applyDsp() },
+        onCustom = { eqCustom = it; applyDsp() },
+        onBass = { bassBoost = it; FluxSettings.setBassBoost(it); applyDsp() },
+        onVirtualizer = { virtualizer = it; FluxSettings.setVirtualizer(it); applyDsp() },
+        onNight = { nightMode = it; applyDsp() },
+        onAspect = { cycleAspect() },
+        onSpeed = { sheet = Sheet.SPEED },
+        onAudio = { sheet = Sheet.TRACKS },
+        onSubtitles = { sheet = Sheet.TRACKS },
+        onBackground = { onBack() },
+        onScreenshot = {
+            val dir = File(context.getExternalFilesDir(null), "FluxShots").apply { mkdirs() }
+            val path = File(dir, "shot_${System.currentTimeMillis()}.png").absolutePath
+            engine.screenshotToFile(path, true)
+            Toast.makeText(context, "Frame saved: $path", Toast.LENGTH_SHORT).show()
+        },
+        onShare = {
+            val uri = runCatching { Uri.parse(currentSource) }.getOrNull()
+            if (uri != null && currentSource.startsWith("content://")) {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "video/*"; putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(share, "Share video"))
+            } else Toast.makeText(context, "Sharing works for local library videos", Toast.LENGTH_SHORT).show()
+        },
+        onExtractAudio = {
+            scope.launch {
+                val srcPath = when {
+                    currentSource.startsWith("/") && File(currentSource).exists() -> currentSource
+                    currentSource.startsWith("file://") -> Uri.parse(currentSource).path
+                    currentSource.startsWith("content://") -> {
+                        val tmp = File(context.cacheDir, "drawer_extract_src")
+                        runCatching {
+                            context.contentResolver.openInputStream(Uri.parse(currentSource))?.use { input ->
+                                tmp.outputStream().use { input.copyTo(it) }
+                            }
+                        }.isSuccess && tmp.exists() && tmp.length() > 0
+                        if (tmp.exists() && tmp.length() > 0) tmp.absolutePath else null
+                    }
+                    else -> null
+                }
+                if (srcPath == null) {
+                    Toast.makeText(context, "Extraction needs a local file", Toast.LENGTH_LONG).show()
+                } else {
+                    val out = io.github.tahamerab.fluxplayer.tools.AudioExtractor.extract(context, srcPath, currentTitle)
+                    Toast.makeText(context, if (out != null) "Audio saved to Music/FluxPlayer" else "Extraction failed", Toast.LENGTH_LONG).show()
+                }
+            }
+        },
+        onTrim = { sheet = Sheet.TRIM },
+        onChapters = { sheet = Sheet.CHAPTERS },
+        onLock = { locked = true; controlsVisible = false },
+        onDelete = {
+            showDrawer = false
+            val uri = runCatching { Uri.parse(currentSource) }.getOrNull()
+            when {
+                uri == null || !currentSource.startsWith("content://") ->
+                    Toast.makeText(context, "Only local library videos can be deleted here", Toast.LENGTH_SHORT).show()
+                Build.VERSION.SDK_INT >= 30 ->
+                    deleteLauncher.launch(
+                        androidx.activity.result.IntentSenderRequest.Builder(
+                            MediaStore.createDeleteRequest(context.contentResolver, listOf(uri)).intentSender
+                        ).build()
+                    )
+                else -> scope.launch {
+                    val n = runCatching { context.contentResolver.delete(uri, null, null) }.getOrDefault(0)
+                    if (n > 0) {
+                        Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
+                        if (PlayerController.queue.size > 1) PlayerController.playNext(manual = true) else onFinish()
+                    } else Toast.makeText(context, "Delete failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        onRename = { renameTarget = currentTitle },
+        onOpenAppSettings = {
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            showDrawer = false
+        },
+        onPlayQueueItem = { PlayerController.playQueueItem(it) },
+        onClose = { showDrawer = false }
+    )
+
+    if (showShortcutsSheet) {
+        ModalBottomSheet(onDismissRequest = { showShortcutsSheet = false }) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Customise shortcuts", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(8.dp))
+                ShortcutsChecklist(
+                    selectedIds = liveSettings.quickShortcuts,
+                    onToggle = { id, on ->
+                        FluxSettings.setQuickShortcuts(
+                            if (on) liveSettings.quickShortcuts + id else liveSettings.quickShortcuts - id
+                        )
+                    }
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (renameTarget != null) {
+        var name by remember(renameTarget) { mutableStateOf(renameTarget!!) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename video") },
+            text = {
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("File name") })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val uri = runCatching { Uri.parse(currentSource) }.getOrNull()
+                    val ext = currentTitle.substringAfterLast('.', "")
+                    val newName = name.trim().let { n ->
+                        if (ext.isNotBlank() && !n.endsWith(".$ext", ignoreCase = true)) "$n.$ext" else n
+                    }
+                    val ok = if (uri != null && currentSource.startsWith("content://")) {
+                        runCatching {
+                            context.contentResolver.update(
+                                uri,
+                                ContentValues().apply { put(MediaStore.Video.Media.DISPLAY_NAME, newName) },
+                                null, null
+                            )
+                        }.getOrDefault(0)
+                    } else 0
+                    Toast.makeText(context, if (ok > 0) "Renamed to $newName" else "Rename failed (system restriction)", Toast.LENGTH_LONG).show()
+                    renameTarget = null
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
         )
     }
 
