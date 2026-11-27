@@ -28,6 +28,7 @@ data class PlayerState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val currentSubText: String = "",
+    val bufferedSec: Double = 0.0,
     val fileLoaded: Boolean = false
 )
 
@@ -81,6 +82,7 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
                         videoWidth = mpv.getPropertyInt("video-params/w") ?: 0,
                         videoHeight = mpv.getPropertyInt("video-params/h") ?: 0,
                         currentSubText = mpv.getPropertyString("sub-text") ?: "",
+                        bufferedSec = (mpv.getPropertyDouble("time-pos") ?: 0.0) + (mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0),
                         fileLoaded = (mpv.getPropertyString("path") != null)
                     )
                 }

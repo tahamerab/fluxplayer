@@ -573,7 +573,7 @@ private fun SettingsScreen() {
         Spacer(Modifier.height(22.dp))
         Text("Appearance", style = MaterialTheme.typography.titleMedium)
         Row {
-            listOf(0xFF7C4DFFL to "Violet", 0xFF00BFA5L to "Teal", 0xFFFFB300L to "Amber", 0xFFE53935L to "Red", 0xFF43A047L to "Green", 0xFF1E88E5L to "Blue").forEach { (hex, name) ->
+            listOf(0xFF03A9F4L to "MX Blue", 0xFF7C4DFFL to "Violet", 0xFF00BFA5L to "Teal", 0xFFFFB300L to "Amber", 0xFFE53935L to "Red", 0xFF43A047L to "Green", 0xFF1E88E5L to "Blue").forEach { (hex, name) ->
                 FilterChip(selected = settings.accent == hex, onClick = { FluxSettings.setAccent(hex) }, label = { Text(name) })
                 Spacer(Modifier.width(6.dp))
             }

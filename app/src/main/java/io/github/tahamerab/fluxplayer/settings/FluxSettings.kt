@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class SettingsState(
     val seekSeconds: Int = 10,
     val resumeMode: String = "ask",      // ask | always | never
-    val accent: Long = 0xFF7C4DFF,
+    val accent: Long = 0xFF03A9F4,
     val lightTheme: Boolean = false
 )
 

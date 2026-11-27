@@ -106,6 +106,14 @@ object PlayerController {
         }
     }
 
+    fun playQueueItem(index: Int) {
+        if (index in queue.indices) {
+            queueIndex = index
+            val item = queue[index]
+            appContext?.let { play(it, item.source, item.title, item.key) }
+        }
+    }
+
     fun playPrevious() {
         if (queue.isEmpty()) return
         val prev = queueIndex - 1
