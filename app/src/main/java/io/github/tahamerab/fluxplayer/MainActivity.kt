@@ -161,12 +161,12 @@ private fun LibraryScreen() {
         }
     }
 
-    val selectedItems: List<MediaItem> get() = items.filter { it.id in selectedIds }
+    fun selectedItems(): List<MediaItem> = items.filter { it.id in selectedIds }
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         reloadTick++; selectedIds.clear()
     }
     fun deleteSelected() {
-        val uris = selectedItems.map { it.uri }
+        val uris = selectedItems().map { it.uri }
         if (uris.isEmpty()) return
         if (Build.VERSION.SDK_INT >= 30) {
             // Scoped Storage: system delete confirmation for batch deletes.
@@ -203,7 +203,7 @@ private fun LibraryScreen() {
                 IconButton(onClick = { selectedIds.clear() }) { Icon(Icons.Filled.Close, "Clear selection", tint = Color.White) }
                 Text("${selectedIds.size} selected", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = {
-                    val sel = selectedItems
+                    val sel = selectedItems()
                     if (sel.isNotEmpty()) {
                         PlayerController.setQueue(sel.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }, 0)
                         context.startActivity(PlayerActivity.intent(context, sel.first().uri.toString(), sel.first().title, sel.first().mediaKey, 0))
@@ -211,7 +211,7 @@ private fun LibraryScreen() {
                     }
                 }) { Icon(Icons.Filled.PlayArrow, "Play selection", tint = Color.White) }
                 IconButton(onClick = {
-                    val uris = ArrayList(selectedItems.map { it.uri })
+                    val uris = ArrayList(selectedItems().map { it.uri })
                     if (uris.isNotEmpty()) {
                         val share = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
                             type = "video/*"; putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
@@ -594,7 +594,7 @@ private fun LibraryScreen() {
     }
 
     if (showSelectionMenu) {
-        val sel = selectedItems
+        val sel = selectedItems()
         AlertDialog(
             onDismissRequest = { showSelectionMenu = false },
             title = { Text("${sel.size} selected") },
@@ -654,7 +654,7 @@ private fun LibraryScreen() {
 
     if (batchRename) {
         var baseName by remember { mutableStateOf("") }
-        val sel = selectedItems
+        val sel = selectedItems()
         AlertDialog(
             onDismissRequest = { batchRename = false },
             title = { Text("Rename ${sel.size} video(s)") },
