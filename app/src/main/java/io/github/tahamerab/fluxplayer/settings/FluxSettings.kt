@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class SettingsState(
     val seekSeconds: Int = 10,
     val resumeMode: String = "ask",      // ask | always | never
-    val accent: Long = 0xFF03A9F4,
+    val accent: Long = 0xFF1E88E5,
     val lightTheme: Boolean = false,
     // --- Phase 1 library preferences ---
     val homeView: String = "folders",    // folders | all | tree
@@ -57,7 +57,7 @@ object FluxSettings {
         _state.value = SettingsState(
             seekSeconds = prefs!!.getInt("seek_seconds", 10),
             resumeMode = prefs!!.getString("resume_mode", "ask") ?: "ask",
-            accent = prefs!!.getLong("accent", 0xFF03A9F4),
+            accent = prefs!!.getLong("accent", 0xFF1E88E5),
             lightTheme = theme == "light",
             homeView = prefs!!.getString("home_view", "folders") ?: "folders",
             layoutGrid = prefs!!.getBoolean("layout_grid", true),

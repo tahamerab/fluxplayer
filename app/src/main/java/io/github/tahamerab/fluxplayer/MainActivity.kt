@@ -15,6 +15,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,6 +54,9 @@ import io.github.tahamerab.fluxplayer.ui.library.MediaInfoDialog
 import io.github.tahamerab.fluxplayer.ui.library.StreamDialog
 import io.github.tahamerab.fluxplayer.ui.library.encodeHeaders
 import io.github.tahamerab.fluxplayer.ui.theme.FluxTheme
+import io.github.tahamerab.fluxplayer.ui.theme.MxTopAppBar
+import io.github.tahamerab.fluxplayer.ui.theme.mxBarColor
+import io.github.tahamerab.fluxplayer.ui.settings.SettingsScreen
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.activity.result.IntentSenderRequest
 import android.provider.MediaStore
@@ -58,11 +66,6 @@ import io.github.tahamerab.fluxplayer.vault.VaultItem
 import io.github.tahamerab.fluxplayer.vault.VaultManager
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
-
-private val AmoledScheme = darkColorScheme(
-    background = Color.Black, surface = Color(0xFF0A0A0A),
-    primary = Color(0xFF7C4DFF), onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2)
-)
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,32 +79,130 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private enum class Tab { LIBRARY, VAULT, SETTINGS }
+private enum class Screen { LIBRARY, VAULT, SETTINGS }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FluxRoot() {
-    var tab by remember { mutableStateOf(Tab.LIBRARY) }
-    Scaffold(
-        containerColor = Color.Black,
-        bottomBar = {
-            NavigationBar(containerColor = Color(0xFF0A0A0A)) {
-                NavigationBarItem(selected = tab == Tab.LIBRARY, onClick = { tab = Tab.LIBRARY },
-                    icon = { Icon(Icons.Filled.Movie, "Library") }, label = { Text("Library") })
-                NavigationBarItem(selected = tab == Tab.VAULT, onClick = { tab = Tab.VAULT },
-                    icon = { Icon(Icons.Filled.Lock, "Vault") }, label = { Text("Vault") })
-                NavigationBarItem(selected = tab == Tab.SETTINGS, onClick = { tab = Tab.SETTINGS },
-                    icon = { Icon(Icons.Filled.Settings, "Settings") }, label = { Text("Settings") })
+    val context = LocalContext.current
+    var screen by remember { mutableStateOf(Screen.LIBRARY) }
+    var settingsCategory by remember { mutableStateOf<String?>(null) }
+    var settingsNonce by remember { mutableIntStateOf(0) }
+    var streamSignal by remember { mutableIntStateOf(0) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val settings by FluxSettings.state.collectAsState()
+
+    fun closeDrawer() { scope.launch { drawerState.close() } }
+    fun goSettings(cat: String?) {
+        settingsCategory = cat; settingsNonce++
+        screen = Screen.SETTINGS; closeDrawer()
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(if (settings.themeMode == "light") Color(0xFF1976D2) else Color(0xFF181E27))
+                        .padding(horizontal = 20.dp, vertical = 22.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("FluxPlayer", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("MX-style local player", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.bodySmall)
+                        }
+                        IconButton(onClick = {
+                            FluxSettings.setThemeMode(
+                                when (settings.themeMode) { "dark" -> "light"; "light" -> "black"; else -> "dark" }
+                            )
+                        }) {
+                            Icon(
+                                if (settings.themeMode == "light") Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                                "Toggle theme", tint = Color.White
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Movie, null) }, label = { Text("Local Videos") },
+                    selected = screen == Screen.LIBRARY,
+                    onClick = { screen = Screen.LIBRARY; closeDrawer() },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Lock, null) }, label = { Text("Private Folder") },
+                    selected = screen == Screen.VAULT,
+                    onClick = { screen = Screen.VAULT; closeDrawer() },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Link, null) }, label = { Text("Network Stream") },
+                    selected = false,
+                    onClick = { screen = Screen.LIBRARY; streamSignal++; closeDrawer() },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.GraphicEq, null) }, label = { Text("Equalizer") },
+                    selected = false,
+                    onClick = {
+                        Toast.makeText(context, "The equalizer lives in the player — open a video, then tap Audio", Toast.LENGTH_LONG).show()
+                        closeDrawer()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Palette, null) }, label = { Text("App Theme") },
+                    selected = false,
+                    onClick = { goSettings("general") },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Backup, null) }, label = { Text("Backup & Restore") },
+                    selected = false,
+                    onClick = { goSettings("general") },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") },
+                    selected = screen == Screen.SETTINGS,
+                    onClick = { goSettings(null) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                Spacer(Modifier.height(12.dp))
             }
         }
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize().background(Color.Black)) {
-            when (tab) {
-                Tab.LIBRARY -> LibraryScreen()
-                Tab.VAULT -> VaultScreen()
-                Tab.SETTINGS -> SettingsScreen()
+    ) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+            Box(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                when (screen) {
+                    Screen.LIBRARY -> LibraryScreen(
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        streamSignal = streamSignal,
+                        onOpenSettings = { goSettings(null) }
+                    )
+                    Screen.VAULT -> VaultScreen(onBack = { screen = Screen.LIBRARY })
+                    Screen.SETTINGS -> SettingsScreen(
+                        onBack = { screen = Screen.LIBRARY },
+                        startCategory = settingsCategory,
+                        startNonce = settingsNonce
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SectionLabelText(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
 }
 
 private fun fmtDur(ms: Long): String {
@@ -117,7 +218,11 @@ private fun fmtSize(bytes: Long): String = when {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryScreen() {
+private fun LibraryScreen(
+    onOpenDrawer: () -> Unit = {},
+    streamSignal: Int = 0,
+    onOpenSettings: () -> Unit = {}
+) {
     val context = LocalContext.current
     val dao = remember { FluxDatabase.get(context).dao() }
     var granted by remember {
@@ -135,6 +240,10 @@ private fun LibraryScreen() {
     val libScope = rememberCoroutineScope()
     var grid by remember { mutableStateOf(FluxSettings.current().layoutGrid) }
     var showUrl by remember { mutableStateOf(false) }
+    LaunchedEffect(streamSignal) { if (streamSignal > 0) showUrl = true }
+    var searchActive by remember { mutableStateOf(false) }
+    var selectMode by remember { mutableStateOf(false) }
+    var showOverflow by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(FluxSettings.current().sortField) }
     var sortAsc by remember { mutableStateOf(FluxSettings.current().sortAscending) }
     var viewMode by remember { mutableStateOf(FluxSettings.current().homeView) }
@@ -187,21 +296,78 @@ private fun LibraryScreen() {
 
 
     PullToRefreshBox(isRefreshing = loading, onRefresh = { reloadTick++ }, modifier = Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("FluxPlayer", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { showSort = true }) { Icon(Icons.Filled.Sort, "Sort") }
-            IconButton(onClick = { filePicker.launch(arrayOf("video/*", "audio/*")) }) { Icon(Icons.Filled.FolderOpen, "Open file") }
-            IconButton(onClick = { showUrl = true }) { Icon(Icons.Filled.Link, "Open URL") }
-            IconButton(onClick = { grid = !grid; FluxSettings.setLayoutGrid(grid) }) { Icon(if (grid) Icons.Filled.ViewList else Icons.Filled.GridView, "Layout") }
+    Column(Modifier.fillMaxSize()) {
+        val inSubView = bucket != null || showAllVideos || (viewMode == "tree" && treePath != null)
+        val barTitle = when {
+            bucket != null -> bucket!!
+            showAllVideos || viewMode == "all" -> "All Videos"
+            viewMode == "tree" -> treePath?.substringAfterLast('/') ?: "Tree"
+            else -> "Folders"
         }
-        if (selectedIds.isNotEmpty()) {
+        if (searchActive) {
+            val searchFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { searchFocus.requestFocus() }
             Row(
-                Modifier.fillMaxWidth().background(Color(0xFF03A9F4), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                Modifier.fillMaxWidth().background(mxBarColor()).padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { selectedIds.clear() }) { Icon(Icons.Filled.Close, "Clear selection", tint = Color.White) }
-                Text("${selectedIds.size} selected", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = { searchActive = false; query = "" }) {
+                    Icon(Icons.Filled.ArrowBack, "Close search", tint = Color.White)
+                }
+                TextField(
+                    value = query, onValueChange = { query = it },
+                    placeholder = { Text("Search videos…", color = Color(0xAAFFFFFF)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                        cursorColor = Color.White,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                    )
+                )
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear", tint = Color.White) }
+                }
+            }
+        } else {
+            MxTopAppBar(
+                title = barTitle,
+                showBack = inSubView,
+                onNavClick = {
+                    when {
+                        bucket != null || showAllVideos -> { bucket = null; showAllVideos = false; viewMode = "folders"; FluxSettings.setHomeView("folders") }
+                        viewMode == "tree" && treePath != null -> {
+                            val parent = treePath!!.substringBeforeLast('/', "")
+                            treePath = parent.ifEmpty { null }
+                        }
+                        else -> onOpenDrawer()
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { searchActive = true }) { Icon(Icons.Filled.Search, "Search", tint = Color.White) }
+                    IconButton(onClick = { showSort = true }) { Icon(Icons.Filled.ViewList, "View options", tint = Color.White) }
+                    Box {
+                        IconButton(onClick = { showOverflow = true }) { Icon(Icons.Filled.MoreVert, "More", tint = Color.White) }
+                        DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                            DropdownMenuItem(text = { Text("Refresh") }, onClick = { showOverflow = false; reloadTick++ })
+                            DropdownMenuItem(text = { Text("Select") }, onClick = { showOverflow = false; selectMode = true })
+                            DropdownMenuItem(text = { Text("Network Stream") }, onClick = { showOverflow = false; showUrl = true })
+                            DropdownMenuItem(text = { Text("Open file…") }, onClick = { showOverflow = false; filePicker.launch(arrayOf("video/*", "audio/*")) })
+                            DropdownMenuItem(text = { Text("Settings") }, onClick = { showOverflow = false; onOpenSettings() })
+                        }
+                    }
+                }
+            )
+        }
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        if (selectedIds.isNotEmpty() || selectMode) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { selectedIds.clear(); selectMode = false }) { Icon(Icons.Filled.Close, "Clear selection", tint = Color.White) }
+                Text(if (selectedIds.isEmpty()) "Tap videos to select" else "${selectedIds.size} selected", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = {
                     val sel = selectedItems()
                     if (sel.isNotEmpty()) {
@@ -226,31 +392,12 @@ private fun LibraryScreen() {
         }
         if (!granted) {
             Spacer(Modifier.height(24.dp))
-            Text("FluxPlayer needs permission to see the videos stored on this phone. Nothing leaves your device — the app is fully offline.", color = Color.LightGray)
+            Text("FluxPlayer needs permission to see the videos stored on this phone. Nothing leaves your device — the app is fully offline.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
             Button(onClick = {
                 permLauncher.launch(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE)
             }) { Text("Allow media access") }
             return@Column
-        }
-        OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            placeholder = { Text("Search videos…") },
-            leadingIcon = { Icon(Icons.Filled.Search, "Search") },
-            singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-        )
-        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-            listOf("folders" to "Folders", "all" to "All videos", "tree" to "Tree").forEach { (mode, label) ->
-                FilterChip(
-                    selected = viewMode == mode,
-                    onClick = {
-                        viewMode = mode; FluxSettings.setHomeView(mode)
-                        bucket = null; treePath = null; showAllVideos = mode == "all"
-                    },
-                    label = { Text(label) }
-                )
-                Spacer(Modifier.width(6.dp))
-            }
         }
         val visibleItems = remember(items, settings.excludedFolders, settings.scanRoots) {
             items.filter { item ->
@@ -259,31 +406,6 @@ private fun LibraryScreen() {
             }
         }
         val buckets = remember(visibleItems) { visibleItems.map { it.bucket }.distinct().sorted() }
-        // Resume banner
-        val resume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
-        if (resume != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1035)),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
-                    val item = items.firstOrNull { it.mediaKey == resume.mediaKey }
-                    if (item != null) {
-                        val queueItems = items.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
-                        PlayerController.setQueue(queueItems, items.indexOf(item).coerceAtLeast(0))
-                        context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, resume.positionMs))
-                    } else context.startActivity(PlayerActivity.intent(context, resume.sourceUri, resume.title, resume.mediaKey, resume.positionMs))
-                }
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("▶ Continue watching", color = Color(0xFFB388FF), style = MaterialTheme.typography.labelLarge)
-                    Text(resume.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    LinearProgressIndicator(
-                        progress = { if (resume.durationMs > 0) resume.positionMs.toFloat() / resume.durationMs else 0f },
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                    )
-                    Text("${fmtDur(resume.positionMs)} of ${fmtDur(resume.durationMs)}", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                }
-            }
-        }
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Column
@@ -342,18 +464,18 @@ private fun LibraryScreen() {
                         Modifier.fillMaxWidth().clickable { treePath = dir }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Folder, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(40.dp))
+                        Icon(Icons.Filled.Folder, null, tint = Color(0xFF29B6F6), modifier = Modifier.size(48.dp))
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text(dir.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("$count videos · $dir", color = Color.Gray, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(dir.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("$count videos · $dir", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 items(hereFiles, key = { it.id }) { item ->
                     MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
-                        selected = item.id in selectedIds,
-                        onClick = { if (selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
+                        selected = item.id in selectedIds, onMenu = { menuItem = item },
+                        onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
             }
@@ -367,11 +489,11 @@ private fun LibraryScreen() {
                         Modifier.fillMaxWidth().clickable { showAllVideos = true }.padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Movie, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(42.dp))
+                        Icon(Icons.Filled.Movie, null, tint = Color(0xFF29B6F6), modifier = Modifier.size(48.dp))
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text("All videos", style = MaterialTheme.typography.titleMedium)
-                            Text("${visibleItems.size} videos", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                            Text("All videos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                            Text("${visibleItems.size} videos", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -379,40 +501,35 @@ private fun LibraryScreen() {
                     val inB = visibleItems.filter { it.bucket == b }
                     val hasNew = inB.any { System.currentTimeMillis() - it.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000 }
                     Row(
-                        Modifier.fillMaxWidth().combinedClickable(onClick = { bucket = b }, onLongClick = { excludeFolder = b }).padding(vertical = 10.dp),
+                        Modifier.fillMaxWidth().combinedClickable(onClick = { bucket = b }, onLongClick = { excludeFolder = b }).padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Folder, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(42.dp))
+                        Icon(Icons.Filled.Folder, null, tint = Color(0xFF29B6F6), modifier = Modifier.size(48.dp))
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(b, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${inB.size} videos · ${fmtSize(inB.sumOf { it.sizeBytes })}", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                            Text(b, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${inB.size} videos · ${fmtSize(inB.sumOf { it.sizeBytes })}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         }
                         if (hasNew) {
-                            Text("NEW", color = Color.White, style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.background(Color(0xFF03A9F4), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                            Text("NEW", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
                         }
+                        IconButton(onClick = { excludeFolder = b }) { Icon(Icons.Filled.MoreVert, "Folder options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             }
             return@Column
         }
-        if (bucket != null || showAllVideos) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { bucket = null; showAllVideos = false; viewMode = "folders"; FluxSettings.setHomeView("folders") }) { Icon(Icons.Filled.ArrowBack, "Back to folders") }
-                Text(bucket ?: "All videos", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
         if (filtered.isEmpty()) {
-            Text("No videos found on this device yet.", color = Color.Gray, modifier = Modifier.padding(top = 20.dp))
+            Text("No videos found on this device yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 20.dp))
             return@Column
         }
         if (grid) {
             LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { item ->
                     MediaCard(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
-                        selected = item.id in selectedIds,
-                        onClick = { if (selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
+                        selected = item.id in selectedIds, onMenu = { menuItem = item },
+                        onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
             }
@@ -420,17 +537,18 @@ private fun LibraryScreen() {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { item ->
                     MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
-                        selected = item.id in selectedIds,
-                        onClick = { if (selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
+                        selected = item.id in selectedIds, onMenu = { menuItem = item },
+                        onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
             }
+        }
         }
     }
         // Persistent Resume FAB — jump straight back into the last video.
         val fabResume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
         if (fabResume != null && selectedIds.isEmpty()) {
-            ExtendedFloatingActionButton(
+            FloatingActionButton(
                 onClick = {
                     val item = items.firstOrNull { it.mediaKey == fabResume.mediaKey }
                     if (item != null) {
@@ -440,9 +558,10 @@ private fun LibraryScreen() {
                         context.startActivity(PlayerActivity.intent(context, fabResume.sourceUri, fabResume.title, fabResume.mediaKey, fabResume.positionMs))
                     }
                 },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
-                containerColor = Color(0xFF03A9F4), contentColor = Color.White
-            ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Resume") }
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                shape = CircleShape,
+                containerColor = Color(0xFF1E88E5), contentColor = Color.White
+            ) { Icon(Icons.Filled.PlayArrow, "Resume") }
         }
     }
 
@@ -468,27 +587,47 @@ private fun LibraryScreen() {
     }
 
     if (showSort) {
-        AlertDialog(
-            onDismissRequest = { showSort = false },
-            title = { Text("Sort videos by") },
-            text = {
-                Column {
-                    listOf(
-                        "date" to "Date added", "name" to "Name", "size" to "Size",
-                        "duration" to "Duration", "path" to "Path", "watched" to "Watch status"
-                    ).forEach { (key, label) ->
-                        TextButton(onClick = { sortBy = key; FluxSettings.setSort(key, sortAsc); showSort = false }) {
-                            Text((if (sortBy == key) "✓ " else "") + label)
-                        }
-                    }
-                    TextButton(onClick = { sortAsc = !sortAsc; FluxSettings.setSort(sortBy, sortAsc) }) {
-                        Text("Order: " + if (sortAsc) "Ascending ↑" else "Descending ↓")
+        ModalBottomSheet(onDismissRequest = { showSort = false }) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text("View options", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                SectionLabelText("View")
+                Row {
+                    listOf("folders" to "Folders", "all" to "All Videos", "tree" to "Tree").forEach { (mode, label) ->
+                        FilterChip(
+                            selected = viewMode == mode,
+                            onClick = {
+                                viewMode = mode; FluxSettings.setHomeView(mode)
+                                bucket = null; treePath = null; showAllVideos = mode == "all"
+                            },
+                            label = { Text(label) }
+                        )
+                        Spacer(Modifier.width(6.dp))
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { showSort = false }) { Text("Close") } }
-        )
+                SectionLabelText("Layout")
+                Row {
+                    FilterChip(selected = !grid, onClick = { grid = false; FluxSettings.setLayoutGrid(false) }, label = { Text("List") })
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(selected = grid, onClick = { grid = true; FluxSettings.setLayoutGrid(true) }, label = { Text("Grid") })
+                }
+                SectionLabelText("Sort by")
+                Row {
+                    listOf("date" to "Date", "name" to "Name", "size" to "Size").forEach { (key, label) ->
+                        FilterChip(selected = sortBy == key, onClick = { sortBy = key; FluxSettings.setSort(key, sortAsc) }, label = { Text(label) })
+                        Spacer(Modifier.width(6.dp))
+                    }
+                }
+                Row {
+                    listOf("duration" to "Duration", "path" to "Path", "watched" to "Status").forEach { (key, label) ->
+                        FilterChip(selected = sortBy == key, onClick = { sortBy = key; FluxSettings.setSort(key, sortAsc) }, label = { Text(label) })
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    FilterChip(selected = false, onClick = { sortAsc = !sortAsc; FluxSettings.setSort(sortBy, sortAsc) },
+                        label = { Text(if (sortAsc) "Ascending ↑" else "Descending ↓") })
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
 
     val scope = rememberCoroutineScope()
@@ -661,7 +800,7 @@ private fun LibraryScreen() {
             text = {
                 Column {
                     OutlinedTextField(value = baseName, onValueChange = { baseName = it }, placeholder = { Text("New name") }, singleLine = true)
-                    if (sel.size > 1) Text("Files become: name 1.ext, name 2.ext, … (extensions kept)", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                    if (sel.size > 1) Text("Files become: name 1.ext, name 2.ext, … (extensions kept)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
@@ -694,34 +833,44 @@ private fun LibraryScreen() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
+private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onMenu: () -> Unit = {}, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    val isNew = System.currentTimeMillis() - item.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)
+    ) {
         Column {
             Box {
                 AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF1E1E1E)))
-                Row(Modifier.align(Alignment.BottomEnd).padding(4.dp)) {
-                    if (item.resolutionLabel.isNotEmpty())
-                        Text(item.resolutionLabel, color = Color.White, style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 1.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(fmtDur(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 1.dp))
-                }
-                if (System.currentTimeMillis() - item.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000) {
-                    Text("NEW", color = Color.White, style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xFF03A9F4), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
+                if (item.resolutionLabel.isNotEmpty())
+                    Text(item.resolutionLabel, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                Text(fmtDur(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                if (isNew && !selected) {
+                    Text("NEW", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
                 }
                 if (selected) {
-                    Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).background(Color(0xFF03A9F4), RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Check, "Selected", tint = Color.White, modifier = Modifier.size(15.dp))
                     }
                 }
+                if (posMs != null && durMs != null && durMs > 0) {
+                    LinearProgressIndicator(
+                        progress = { posMs.toFloat() / durMs },
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                        color = Color(0xFF1E88E5), trackColor = Color(0x33000000)
+                    )
+                }
             }
-            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            if (posMs != null && durMs != null && durMs > 0) {
-                LinearProgressIndicator(progress = { posMs.toFloat() / durMs }, modifier = Modifier.fillMaxWidth().height(3.dp))
+            Row(Modifier.padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(top = 4.dp))
+                IconButton(onClick = onMenu, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.MoreVert, "Video options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
             }
         }
     }
@@ -729,25 +878,55 @@ private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
-    Card(colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF0D2C40) else Color(0xFF121212)), modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
+private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onMenu: () -> Unit = {}, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    val isNew = System.currentTimeMillis() - item.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000
+    Card(
+        colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress)
+    ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
-                modifier = Modifier.width(110.dp).aspectRatio(16f / 9f).background(Color(0xFF1E1E1E)))
-            Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                Text("${item.bucket} · ${fmtDur(item.durationMs)} · ${fmtSize(item.sizeBytes)}${if (item.resolutionLabel.isNotEmpty()) " · ${item.resolutionLabel}" else ""}",
-                    style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            Box {
+                AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(116.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+                if (item.resolutionLabel.isNotEmpty())
+                    Text(item.resolutionLabel, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(3.dp).background(Color(0xCC000000), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                Text(fmtDur(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp).background(Color(0xCC000000), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
                 if (posMs != null && durMs != null && durMs > 0) {
-                    LinearProgressIndicator(progress = { posMs.toFloat() / durMs }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    LinearProgressIndicator(
+                        progress = { posMs.toFloat() / durMs },
+                        modifier = Modifier.align(Alignment.BottomCenter).width(116.dp).height(3.dp),
+                        color = Color(0xFF1E88E5), trackColor = Color(0x33000000)
+                    )
                 }
+                if (selected) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Check, "Selected", tint = Color.White, modifier = Modifier.size(13.dp))
+                    }
+                }
+            }
+            Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isNew) {
+                        Text("NEW", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("${item.bucket} · ${fmtSize(item.sizeBytes)} · ${java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateAddedSec * 1000))}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Filled.MoreVert, "Video options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
-private fun VaultScreen() {
+private fun VaultScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as FragmentActivity
     val vault = remember { VaultManager(context) }
@@ -769,9 +948,12 @@ private fun VaultScreen() {
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Private Vault", style = MaterialTheme.typography.headlineSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
+            Text("Private Folder", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        }
         Text("Media here is copied into app-private storage — invisible to the gallery and other apps.",
-            style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
         if (!vault.isPinSet()) {
             Text("Create a vault PIN (used when biometrics are unavailable):")
@@ -810,14 +992,14 @@ private fun VaultScreen() {
         }
         Button(onClick = { importPicker.launch(arrayOf("video/*", "audio/*")) }) { Text("Import media into vault") }
         Spacer(Modifier.height(10.dp))
-        if (vaultItems.isEmpty()) Text("Vault is empty.", color = Color.Gray)
+        if (vaultItems.isEmpty()) Text("Vault is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(vaultItems, key = { it.id }) { item ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.fillMaxWidth()) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Private copy · ${fmtSize(vault.fileFor(item).length())}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            Text("Private copy · ${fmtSize(vault.fileFor(item).length())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = {
                             val f = vault.fileFor(item)
@@ -830,198 +1012,5 @@ private fun VaultScreen() {
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { unlocked = false }) { Text("Lock vault") }
-    }
-}
-
-@Composable
-private fun SettingsScreen() {
-    val context = LocalContext.current
-    val dao = remember { FluxDatabase.get(context).dao() }
-    val scope = rememberCoroutineScope()
-
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val text = BackupManager.export(context)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
-                Toast.makeText(context, "Backup exported", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.readBytes()?.toString(Charsets.UTF_8)
-                val ok = raw?.let { BackupManager.import(context, it) } ?: false
-                Toast.makeText(context, if (ok) "Backup restored" else "Invalid backup file", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(14.dp))
-        Text("Backup & restore", style = MaterialTheme.typography.titleMedium)
-        Text("Exports your watch history and bookmarks as one local JSON file. No cloud, no account.", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(8.dp))
-        Row {
-            Button(onClick = { exportLauncher.launch("fluxplayer-backup.json") }) { Text("Export backup") }
-            Spacer(Modifier.width(10.dp))
-            OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("Import backup") }
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("Playback", style = MaterialTheme.typography.titleMedium)
-        val settings by FluxSettings.state.collectAsState()
-        Text("Double-tap seek amount", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf(5, 10, 15, 30).forEach { sec ->
-                FilterChip(selected = settings.seekSeconds == sec, onClick = { FluxSettings.setSeekSeconds(sec) }, label = { Text("${sec}s") })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("Resume behaviour", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf("ask" to "Ask me", "always" to "Always resume", "never" to "Start over").forEach { (mode, label) ->
-                FilterChip(selected = settings.resumeMode == mode, onClick = { FluxSettings.setResumeMode(mode) }, label = { Text(label) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Text("Default decoder", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf("hwplus" to "HW+", "hw" to "HW", "sw" to "SW").forEach { (mode, label) ->
-                FilterChip(selected = settings.decoderMode == mode, onClick = { FluxSettings.setDecoderMode(mode) }, label = { Text(label) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Follow system brightness", modifier = Modifier.weight(1f))
-            Switch(checked = settings.followSystemBrightness, onCheckedChange = { FluxSettings.setFollowSystemBrightness(it) })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Volume boost up to 200%", modifier = Modifier.weight(1f))
-            Switch(checked = settings.volumeBoost, onCheckedChange = { FluxSettings.setVolumeBoost(it) })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Double-tap center = Play/Pause", modifier = Modifier.weight(1f))
-            Switch(checked = settings.doubleTapCenterPlayPause, onCheckedChange = { FluxSettings.setDoubleTapCenterPlayPause(it) })
-        }
-        Text("Seek gesture sensitivity", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf(0.5f to "0.5x", 1.0f to "1x", 2.0f to "2x").forEach { (v, label) ->
-                FilterChip(selected = settings.seekSensitivity == v, onClick = { FluxSettings.setSeekSensitivity(v) }, label = { Text(label) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Text("Screen lock type", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf("standard" to "Standard Lock", "kids" to "Kids Lock").forEach { (mode, label) ->
-                FilterChip(selected = settings.lockMode == mode, onClick = { FluxSettings.setLockMode(mode) }, label = { Text(label) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Kids Lock touch effects", modifier = Modifier.weight(1f))
-            Switch(checked = settings.kidsTouchEffects, onCheckedChange = { FluxSettings.setKidsTouchEffects(it) })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Subtitle gestures (drag on subtitles)", modifier = Modifier.weight(1f))
-            Switch(checked = settings.subGestures, onCheckedChange = { FluxSettings.setSubGestures(it) })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Show remaining time", modifier = Modifier.weight(1f))
-            Switch(checked = settings.showRemainingTime, onCheckedChange = { FluxSettings.setShowRemainingTime(it) })
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("Appearance", style = MaterialTheme.typography.titleMedium)
-        Row {
-            listOf(0xFF03A9F4L to "MX Blue", 0xFF7C4DFFL to "Violet", 0xFF00BFA5L to "Teal", 0xFFFFB300L to "Amber", 0xFFE53935L to "Red", 0xFF43A047L to "Green", 0xFF1E88E5L to "Blue").forEach { (hex, name) ->
-                FilterChip(selected = settings.accent == hex, onClick = { FluxSettings.setAccent(hex) }, label = { Text(name) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Light theme (library)", modifier = Modifier.weight(1f))
-            Switch(checked = settings.lightTheme, onCheckedChange = { FluxSettings.setLightTheme(it) })
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("Watch history", style = MaterialTheme.typography.titleMedium)
-        val historyList by dao.historyFlow().collectAsState(initial = emptyList())
-        if (historyList.isEmpty()) Text("Nothing watched yet.", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        historyList.take(15).forEach { entry ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Text("${fmtDur(entry.positionMs)} / ${fmtDur(entry.durationMs)}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                }
-                IconButton(onClick = { scope.launch { dao.deleteHistory(entry.mediaKey) } }) { Icon(Icons.Filled.Delete, "Remove") }
-            }
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("Library", style = MaterialTheme.typography.titleMedium)
-        Text("Home view", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf("folders" to "Folders", "all" to "All videos", "tree" to "Tree").forEach { (mode, label) ->
-                FilterChip(selected = settings.homeView == mode, onClick = { FluxSettings.setHomeView(mode) }, label = { Text(label) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("Theme", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Row {
-            listOf("dark" to "Dark", "light" to "Light", "black" to "True black").forEach { (mode, label) ->
-                FilterChip(selected = settings.themeMode == mode, onClick = { FluxSettings.setThemeMode(mode) }, label = { Text(label) })
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("Excluded folders", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        if (settings.excludedFolders.isEmpty()) {
-            Text("None — long-press a folder in the library to exclude it.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        } else {
-            settings.excludedFolders.sorted().forEach { folder ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(folder, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { FluxSettings.setExcludedFolders(settings.excludedFolders - folder) }) { Text("Show again") }
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("Custom scan roots", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        Text("When set, only videos under these path prefixes appear in the library.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        settings.scanRoots.sorted().forEach { root ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(root, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = { FluxSettings.setScanRoots(settings.scanRoots - root) }) { Text("Remove") }
-            }
-        }
-        var rootInput by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = rootInput, onValueChange = { rootInput = it }, placeholder = { Text("/storage/emulated/0/Movies") },
-                singleLine = true, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                if (rootInput.isNotBlank()) { FluxSettings.setScanRoots(settings.scanRoots + rootInput.trim()); rootInput = "" }
-            }) { Text("Add") }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("Default User-Agent for streams", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-        var uaInput by remember(settings.defaultUserAgent) { mutableStateOf(settings.defaultUserAgent) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = uaInput, onValueChange = { uaInput = it }, placeholder = { Text("Mozilla/5.0 …") },
-                singleLine = true, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { FluxSettings.setDefaultUserAgent(uaInput.trim()) }) { Text("Save") }
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("Data", style = MaterialTheme.typography.titleMedium)
-        OutlinedButton(onClick = {
-            scope.launch { dao.clearHistory(); Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show() }
-        }) { Text("Clear watch history") }
-        Spacer(Modifier.height(22.dp))
-        Text("About", style = MaterialTheme.typography.titleMedium)
-        Text("FluxPlayer 1.0.0 — FOSS, offline-first media player.\nEngine: libmpv (mpv 0.42) via io.github.midasvo:libmpv.\nZero ads, zero analytics, zero telemetry. Network is touched only when you open a stream URL yourself.",
-            color = Color.Gray, style = MaterialTheme.typography.bodySmall)
     }
 }
