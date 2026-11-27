@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.tahamerab.fluxplayer"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 36
         // CI passes APP_VERSION_CODE=<github.run_number>; +100 keeps codes monotonic across pipelines.
         versionCode = 100 + (System.getenv("APP_VERSION_CODE") ?: "1").toInt()
