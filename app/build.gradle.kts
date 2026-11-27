@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "io.github.tahamerab.fluxplayer"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.tahamerab.fluxplayer"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         // CI passes APP_VERSION_CODE=<github.run_number>; +100 keeps codes monotonic across pipelines.
         versionCode = 100 + (System.getenv("APP_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("APP_VERSION_NAME") ?: "0.1.0"
