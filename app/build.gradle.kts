@@ -6,11 +6,8 @@ plugins {
 android {
     namespace = "io.github.tahamerab.fluxplayer"
     // libmpv 1.4.0's AAR metadata requires compiling against API 37+; use the 37.1 minor platform.
-    compileSdk {
-        version = release(37) {
-            minor = 1
-        }
-    }
+    compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "io.github.tahamerab.fluxplayer"
