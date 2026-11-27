@@ -13,7 +13,7 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
 
     companion object {
         fun create(context: Context): MpvEngine {
-            val mpv = MPVLib.create(context.applicationContext)
+            val mpv = MPVLib.create(context.applicationContext) ?: error("libmpv failed to create a native instance")
             // Hybrid decoding: hardware first, seamless software fallback (spec §1).
             mpv.setOptionString("hwdec", "auto")
             mpv.setOptionString("vo", "gpu")
