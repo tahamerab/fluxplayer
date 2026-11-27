@@ -188,8 +188,8 @@ private fun LibraryScreen() {
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
                     val item = items.firstOrNull { it.mediaKey == resume.mediaKey }
                     if (item != null) {
-                        val queueItems = filtered.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
-                        PlayerController.setQueue(queueItems, filtered.indexOf(item).coerceAtLeast(0))
+                        val queueItems = items.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
+                        PlayerController.setQueue(queueItems, items.indexOf(item).coerceAtLeast(0))
                         context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, resume.positionMs))
                     } else context.startActivity(PlayerActivity.intent(context, resume.sourceUri, resume.title, resume.mediaKey, resume.positionMs))
                 }
@@ -297,7 +297,12 @@ private fun LibraryScreen() {
             title = { Text(item.title, maxLines = 2) },
             text = {
                 Column {
-                    TextButton(onClick = { playItem(item); menuItem = null }) { Text("▶ Play") }
+                    TextButton(onClick = {
+                        val queueItems = items.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
+                        PlayerController.setQueue(queueItems, items.indexOf(item).coerceAtLeast(0))
+                        context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, 0))
+                        menuItem = null
+                    }) { Text("▶ Play") }
                     TextButton(onClick = {
                         val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "video/*"; putExtra(android.content.Intent.EXTRA_STREAM, item.uri)
