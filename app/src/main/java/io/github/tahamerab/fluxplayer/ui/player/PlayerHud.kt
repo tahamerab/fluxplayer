@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,11 +43,11 @@ fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White) }
-        Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (clockText.isNotEmpty()) Text(clockText, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
         if (batteryPct in 0..100) Text(" 🔋$batteryPct%", color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = onDecoder) {
-            Text(decoderLabel, color = MxBlueLight, style = MaterialTheme.typography.titleSmall)
+            Text(decoderLabel, color = MxBlueLight, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         }
         IconButton(onClick = onAudio) { Icon(Icons.Filled.Audiotrack, "Audio track", tint = Color.White) }
         IconButton(onClick = onSubtitles) { Icon(Icons.Filled.Subtitles, "Subtitles", tint = Color.White) }

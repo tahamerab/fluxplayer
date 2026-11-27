@@ -2,25 +2,52 @@ package io.github.tahamerab.fluxplayer.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Loop
+import androidx.compose.material.icons.filled.Nightlight
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.tahamerab.fluxplayer.player.MxBlue
 
 /**
- * Collapsible MX quick-tools strip: one-tap pills for the player's secondary
- * tools. Every pill is wired to a real action — no dead buttons.
+ * Modern MX quick-tools: a row of 38dp circular translucent pills directly
+ * beneath the player's top bar (Speed showing its live value like "1X",
+ * Background Play, Rotation, Mute, PiP) plus a ">" expand pill revealing the
+ * remaining tools (EQ, A–B Repeat, Sleep, Screenshot, Night Mode, Loop, Chapters).
  */
 @Composable
 fun PlayerQuickToolsStrip(
@@ -29,6 +56,7 @@ fun PlayerQuickToolsStrip(
     muted: Boolean,
     rotateLabel: String,
     hasChapters: Boolean,
+    speedLabel: String = "1X",
     onBackgroundPlay: () -> Unit,
     onPip: () -> Unit,
     onEqualizer: () -> Unit,
@@ -43,34 +71,47 @@ fun PlayerQuickToolsStrip(
     onChapters: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember { mutableStateOf(false) }
+
     @Composable
-    fun Tool(icon: ImageVector, label: String, active: Boolean = false, action: () -> Unit) {
-        Row(
-            Modifier.background(if (active) MxBlue else Color(0xB3000000), RoundedCornerShape(20.dp))
-                .clickable { action() }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+    fun CircleTool(icon: ImageVector, active: Boolean = false, action: () -> Unit) {
+        Box(
+            Modifier.size(38.dp)
+                .background(if (active) MxBlue else Color(0x88101820), CircleShape)
+                .clickable { action() },
+            contentAlignment = Alignment.Center
         ) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium)
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(19.dp))
         }
-        Spacer(Modifier.width(8.dp))
     }
-    LazyRow(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-        item { Tool(Icons.Filled.Headset, "Background play") { onBackgroundPlay() } }
-        item { Tool(Icons.Filled.PictureInPictureAlt, "PiP") { onPip() } }
-        item { Tool(Icons.Filled.GraphicEq, "Equalizer") { onEqualizer() } }
-        item { Tool(Icons.Filled.Speed, "Speed") { onSpeed() } }
-        item { Tool(Icons.Filled.Bedtime, "Sleep") { onSleep() } }
-        item { Tool(Icons.Filled.Repeat, "A–B repeat") { onAbRepeat() } }
-        item { Tool(Icons.Filled.Loop, "Loop: $loopLabel") { onLoop() } }
-        item { Tool(Icons.Filled.Nightlight, "Night mode", active = nightOn) { onNight() } }
-        item { Tool(if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, if (muted) "Unmute" else "Mute", active = muted) { onMute() } }
-        item { Tool(Icons.Filled.PhotoCamera, "Screenshot") { onScreenshot() } }
-        item { Tool(Icons.Filled.ScreenRotation, rotateLabel) { onRotate() } }
-        if (hasChapters) {
-            item { Tool(Icons.Filled.BookmarkBorder, "Chapters") { onChapters() } }
+
+    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(38.dp).background(Color(0x88101820), CircleShape).clickable { onSpeed() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(speedLabel, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            }
+            CircleTool(Icons.Filled.Headset) { onBackgroundPlay() }
+            CircleTool(Icons.Filled.ScreenRotation) { onRotate() }
+            CircleTool(if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, active = muted) { onMute() }
+            CircleTool(Icons.Filled.PictureInPictureAlt) { onPip() }
+            CircleTool(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown) { expanded = !expanded }
+        }
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleTool(Icons.Filled.GraphicEq) { onEqualizer() }
+                CircleTool(Icons.Filled.Repeat) { onAbRepeat() }
+                CircleTool(Icons.Filled.Bedtime) { onSleep() }
+                CircleTool(Icons.Filled.PhotoCamera) { onScreenshot() }
+                CircleTool(Icons.Filled.Nightlight, active = nightOn) { onNight() }
+                CircleTool(Icons.Filled.Loop) { onLoop() }
+                if (hasChapters) {
+                    CircleTool(Icons.Filled.BookmarkBorder) { onChapters() }
+                }
+            }
         }
     }
 }

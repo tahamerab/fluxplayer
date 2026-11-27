@@ -7,63 +7,67 @@ import androidx.compose.ui.graphics.Color
 import io.github.tahamerab.fluxplayer.settings.SettingsState
 
 /**
- * MX-authentic theme tokens. EVERY token that affects text legibility is set
- * explicitly — no reliance on Material3 factory defaults — so dark text on a
- * dark background (the v1.5.0 black-on-black bug) is structurally impossible:
- *  - Dark:    surface #12161C, elevated containers #1B212A
- *  - AMOLED:  surface #000000, elevated containers #12151A
- *  - both:    onBackground/onSurface #F3F6FA, onSurfaceVariant #9AA5B4
- *  - Light:   white surfaces, deep-slate text
- * Primary is the user's accent, whose default is Classic MX Blue #1E88E5.
+ * Modern MX Player Pro palette — every legibility token set explicitly:
+ *  - Dark (MX Signature Navy-Slate): bg/surface #101820, cards #1A2330, high #222E3E
+ *  - AMOLED: pure black, cards #12151B, high #1C212A
+ *  - Light: bg #F5F7FA, white surfaces, cards #EAF0F6
+ *  - Dark text tokens: on #F4F7FA, variant #8A97A6 · Light: on #121820, variant #5A6775
+ * themeMode: adaptive | dark | light | amoled (legacy "black" migrated to amoled).
+ * Primary = user accent (default Classic MX Blue #2196F3, overridable by swatches).
  */
 object FluxTheme {
-    private val OnDark = Color(0xFFF3F6FA)
-    private val OnDarkVariant = Color(0xFF9AA5B4)
+    private val OnDark = Color(0xFFF4F7FA)
+    private val OnDarkVariant = Color(0xFF8A97A6)
 
-    fun colorScheme(settings: SettingsState): ColorScheme {
+    fun colorScheme(settings: SettingsState, systemDark: Boolean = true): ColorScheme {
         val accent = Color(settings.accent)
-        return when (settings.themeMode) {
-            "light" -> lightColorScheme(
+        val useDark = when (settings.themeMode) {
+            "light" -> false
+            "adaptive" -> systemDark
+            else -> true
+        }
+        return when {
+            !useDark -> lightColorScheme(
                 primary = accent, onPrimary = Color.White,
                 secondary = Color(0xFF0288D1), onSecondary = Color.White,
-                background = Color(0xFFF4F7FA), onBackground = Color(0xFF14212E),
-                surface = Color.White, onSurface = Color(0xFF14212E),
-                surfaceVariant = Color(0xFFE8EEF5), onSurfaceVariant = Color(0xFF5A6B7E),
+                background = Color(0xFFF5F7FA), onBackground = Color(0xFF121820),
+                surface = Color.White, onSurface = Color(0xFF121820),
+                surfaceVariant = Color(0xFFEAF0F6), onSurfaceVariant = Color(0xFF5A6775),
                 surfaceContainerLowest = Color.White,
-                surfaceContainerLow = Color(0xFFF0F4F9),
-                surfaceContainer = Color(0xFFE8EEF5),
-                surfaceContainerHigh = Color(0xFFDCE6F0),
-                surfaceContainerHighest = Color(0xFFCFDEEC),
-                primaryContainer = Color(0xFFD3E6F8), onPrimaryContainer = Color(0xFF0B3D66),
+                surfaceContainerLow = Color(0xFFF5F7FA),
+                surfaceContainer = Color(0xFFEAF0F6),
+                surfaceContainerHigh = Color(0xFFDEE8F2),
+                surfaceContainerHighest = Color(0xFFD2E0EE),
+                primaryContainer = Color(0xFFD6EAFB), onPrimaryContainer = Color(0xFF0B3D66),
                 outline = Color(0xFFB9C7D6)
             )
-            "black" -> darkColorScheme(
+            settings.themeMode == "amoled" || settings.themeMode == "black" -> darkColorScheme(
                 primary = accent, onPrimary = Color.White,
                 secondary = Color(0xFF29B6F6), onSecondary = Color(0xFF06222E),
                 background = Color.Black, onBackground = OnDark,
                 surface = Color.Black, onSurface = OnDark,
-                surfaceVariant = Color(0xFF12151A), onSurfaceVariant = OnDarkVariant,
+                surfaceVariant = Color(0xFF12151B), onSurfaceVariant = OnDarkVariant,
                 surfaceContainerLowest = Color.Black,
-                surfaceContainerLow = Color(0xFF0A0C0F),
-                surfaceContainer = Color(0xFF12151A),
-                surfaceContainerHigh = Color(0xFF1A1E24),
-                surfaceContainerHighest = Color(0xFF23282F),
-                primaryContainer = Color(0xFF0D2C40), onPrimaryContainer = Color(0xFFBEE3F8),
-                outline = Color(0xFF3A424C)
+                surfaceContainerLow = Color(0xFF0A0B0E),
+                surfaceContainer = Color(0xFF12151B),
+                surfaceContainerHigh = Color(0xFF1C212A),
+                surfaceContainerHighest = Color(0xFF242A33),
+                primaryContainer = Color(0xFF14304A), onPrimaryContainer = Color(0xFFCFE8FA),
+                outline = Color(0xFF39424D)
             )
             else -> darkColorScheme(
                 primary = accent, onPrimary = Color.White,
                 secondary = Color(0xFF29B6F6), onSecondary = Color(0xFF06222E),
-                background = Color(0xFF0B0E13), onBackground = OnDark,
-                surface = Color(0xFF12161C), onSurface = OnDark,
-                surfaceVariant = Color(0xFF1B212A), onSurfaceVariant = OnDarkVariant,
-                surfaceContainerLowest = Color(0xFF0B0E13),
-                surfaceContainerLow = Color(0xFF12161C),
-                surfaceContainer = Color(0xFF1B212A),
-                surfaceContainerHigh = Color(0xFF232B36),
-                surfaceContainerHighest = Color(0xFF2A333F),
-                primaryContainer = Color(0xFF0D2C40), onPrimaryContainer = Color(0xFFBEE3F8),
-                outline = Color(0xFF3A4552)
+                background = Color(0xFF101820), onBackground = OnDark,
+                surface = Color(0xFF101820), onSurface = OnDark,
+                surfaceVariant = Color(0xFF1A2330), onSurfaceVariant = OnDarkVariant,
+                surfaceContainerLowest = Color(0xFF0C1219),
+                surfaceContainerLow = Color(0xFF101820),
+                surfaceContainer = Color(0xFF1A2330),
+                surfaceContainerHigh = Color(0xFF222E3E),
+                surfaceContainerHighest = Color(0xFF2A3748),
+                primaryContainer = Color(0xFF14304A), onPrimaryContainer = Color(0xFFCFE8FA),
+                outline = Color(0xFF33404F)
             )
         }
     }

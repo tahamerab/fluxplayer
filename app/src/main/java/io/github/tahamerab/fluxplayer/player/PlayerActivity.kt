@@ -74,7 +74,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 /** MX Player blue — the accent of the whole player UI. */
-val MxBlue = Color(0xFF03A9F4)
+val MxBlue = Color(0xFF2196F3)
 val MxBlueLight = Color(0xFF4FC3F7)
 
 class PlayerActivity : ComponentActivity() {
@@ -308,6 +308,7 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
         engine.setSubAlignX(st.subAlignX)
         engine.setSubAlignY(st.subAlignY)
         engine.setSubAssOverride(st.subAssOverride)
+        engine.setSubCodepage(st.subCodepage)
         if (st.subBgEnabled) {
             val a = (st.subBgOpacity * 255).toInt().coerceIn(0, 255)
             engine.setSubBackColor("0x%02x000000".format(a))
@@ -508,12 +509,13 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                     Text(text, color = Color.White, style = MaterialTheme.typography.titleSmall)
                 }
             }
-            // MX vertical edge meters for brightness (left) / volume (right)
+            // MX floating pill meters on the OPPOSITE side of the dragging thumb:
+            // brightness (left-half drag) -> right side; volume (right-half drag) -> left side.
             meter?.let { m ->
                 PlayerEdgeMeter(
                     icon = if (m.isVolume) Icons.Filled.VolumeUp else Icons.Filled.BrightnessHigh,
                     percent = m.percent, fraction = m.fraction, boost = m.boost,
-                    modifier = Modifier.align(if (m.isVolume) Alignment.CenterEnd else Alignment.CenterStart).padding(16.dp)
+                    modifier = Modifier.align(if (m.isVolume) Alignment.CenterStart else Alignment.CenterEnd).padding(16.dp)
                 )
             }
             // MX double-tap ripples with stacked seconds
@@ -604,6 +606,7 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                             muted = muted,
                             rotateLabel = listOf("Rotate: Auto", "Landscape", "Portrait", "Reverse")[rotateMode],
                             hasChapters = state.chapters.isNotEmpty(),
+                            speedLabel = "${state.speed}".trimEnd('0').trimEnd('.') + "X",
                             onBackgroundPlay = { onBack() },
                             onPip = onEnterPip,
                             onEqualizer = { sheet = Sheet.AUDIO },

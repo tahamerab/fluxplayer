@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class SettingsState(
     val seekSeconds: Int = 10,
     val resumeMode: String = "ask",      // ask | always | never
-    val accent: Long = 0xFF1E88E5,
+    val accent: Long = 0xFF2196F3,
     val lightTheme: Boolean = false,
     // --- Phase 1 library preferences ---
     val homeView: String = "folders",    // folders | all | tree
@@ -40,7 +40,11 @@ data class SettingsState(
     val onlineSubLangs: Set<String> = setOf("ara", "eng"),
     val subGestures: Boolean = true,
     val bassBoost: Int = 0,              // 0..100
-    val virtualizer: Int = 0             // 0..100
+    val virtualizer: Int = 0,            // 0..100
+    // --- Phase 2.5 (MX redesign) ---
+    val classicSwatch: String = "mxblue",
+    val appLanguage: String = "system",  // system | en | ar
+    val subCodepage: String = "auto"
 )
 
 /** Small persisted settings store (SharedPreferences + StateFlow for instant UI updates). */
@@ -53,11 +57,11 @@ object FluxSettings {
         if (prefs != null) return
         prefs = context.applicationContext.getSharedPreferences("flux_settings", Context.MODE_PRIVATE)
         val legacyLight = prefs!!.getBoolean("light_theme", false)
-        val theme = prefs!!.getString("theme_mode", null) ?: if (legacyLight) "light" else "dark"
+        val theme = when (val tm = prefs!!.getString("theme_mode", null)) { "black" -> "amoled"; null -> if (legacyLight) "light" else "dark"; else -> tm }
         _state.value = SettingsState(
             seekSeconds = prefs!!.getInt("seek_seconds", 10),
             resumeMode = prefs!!.getString("resume_mode", "ask") ?: "ask",
-            accent = prefs!!.getLong("accent", 0xFF1E88E5),
+            accent = prefs!!.getLong("accent", 0xFF2196F3).let { if (it == 0xFF03A9F4L) 0xFF2196F3 else it } // migrate the old forced default to MX Blue,
             lightTheme = theme == "light",
             homeView = prefs!!.getString("home_view", "folders") ?: "folders",
             layoutGrid = prefs!!.getBoolean("layout_grid", true),
@@ -87,7 +91,10 @@ object FluxSettings {
             onlineSubLangs = prefs!!.getStringSet("online_sub_langs", setOf("ara", "eng")) ?: setOf("ara", "eng"),
             subGestures = prefs!!.getBoolean("sub_gestures", true),
             bassBoost = prefs!!.getInt("bass_boost", 0),
-            virtualizer = prefs!!.getInt("virtualizer", 0)
+            virtualizer = prefs!!.getInt("virtualizer", 0),
+            classicSwatch = prefs!!.getString("classic_swatch", "mxblue") ?: "mxblue",
+            appLanguage = prefs!!.getString("app_language", "system") ?: "system",
+            subCodepage = prefs!!.getString("sub_codepage", "auto") ?: "auto"
         )
     }
 
@@ -127,6 +134,9 @@ object FluxSettings {
             ?.putBoolean("sub_gestures", new.subGestures)
             ?.putInt("bass_boost", new.bassBoost)
             ?.putInt("virtualizer", new.virtualizer)
+            ?.putString("classic_swatch", new.classicSwatch)
+            ?.putString("app_language", new.appLanguage)
+            ?.putString("sub_codepage", new.subCodepage)
             ?.apply()
     }
 
@@ -161,5 +171,8 @@ object FluxSettings {
     fun setSubGestures(v: Boolean) = update(_state.value.copy(subGestures = v))
     fun setBassBoost(v: Int) = update(_state.value.copy(bassBoost = v))
     fun setVirtualizer(v: Int) = update(_state.value.copy(virtualizer = v))
+    fun setClassicSwatch(v: String) = update(_state.value.copy(classicSwatch = v))
+    fun setAppLanguage(v: String) = update(_state.value.copy(appLanguage = v))
+    fun setSubCodepage(v: String) = update(_state.value.copy(subCodepage = v))
     fun current(): SettingsState = _state.value
 }

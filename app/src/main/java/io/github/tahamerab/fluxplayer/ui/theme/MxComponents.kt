@@ -17,30 +17,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import io.github.tahamerab.fluxplayer.settings.FluxSettings
 
-/** MX Blue switch: checked track/thumb are ALWAYS the MX blue primary — no Material purple leaks. */
+/** MX switch: checked track/thumb strictly follow MaterialTheme.colorScheme.primary — never purple. */
 @Composable
 fun MxSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val primary = androidx.compose.material3.MaterialTheme.colorScheme.primary
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color.White,
-            checkedTrackColor = Color(0xFF1E88E5),
-            checkedBorderColor = Color(0xFF1E88E5),
-            uncheckedThumbColor = Color(0xFF9AA5B4),
-            uncheckedTrackColor = Color(0xFF2A333F),
-            uncheckedBorderColor = Color(0xFF3A4552)
+            checkedTrackColor = primary,
+            checkedBorderColor = primary,
+            uncheckedThumbColor = Color(0xFF8A97A6),
+            uncheckedTrackColor = Color(0xFF2A3748),
+            uncheckedBorderColor = Color(0xFF33404F)
         )
     )
 }
 
-/** The MX top app bar color: #1976D2 in Light mode, #181E27 dark slate in Dark/AMOLED. */
-fun mxBarColor(): Color =
-    if (FluxSettings.current().themeMode == "light") Color(0xFF1976D2) else Color(0xFF181E27)
-
 /**
- * Authentic MX top app bar: elevated MX-colored bar, crisp white bold title,
- * hamburger on root screens, back arrow on sub-screens.
+ * Modern MX top app bar: clean and borderless, matching the screen background,
+ * bold onSurface title at the left, back arrow only on sub-screens.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,25 +45,29 @@ fun MxTopAppBar(
     title: String,
     showBack: Boolean,
     onNavClick: () -> Unit,
+    showNav: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     TopAppBar(
-        title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1) },
+        title = { Text(title, color = scheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1) },
         navigationIcon = {
-            IconButton(onClick = onNavClick) {
-                Icon(
-                    if (showBack) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
-                    contentDescription = if (showBack) "Back" else "Menu",
-                    tint = Color.White
-                )
+            if (showNav) {
+                IconButton(onClick = onNavClick) {
+                    Icon(
+                        if (showBack) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
+                        contentDescription = if (showBack) "Back" else "Menu",
+                        tint = scheme.onSurface
+                    )
+                }
             }
         },
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = mxBarColor(),
-            titleContentColor = Color.White,
-            navigationIconContentColor = Color.White,
-            actionIconContentColor = Color.White
+            containerColor = scheme.background,
+            titleContentColor = scheme.onSurface,
+            navigationIconContentColor = scheme.onSurface,
+            actionIconContentColor = scheme.onSurface
         )
     )
 }

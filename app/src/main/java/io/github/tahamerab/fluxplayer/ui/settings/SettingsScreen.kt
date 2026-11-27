@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
@@ -72,7 +74,9 @@ private val CATEGORIES = listOf(
     Category("decoder", "Decoder", "Default decoder and automatic fallback", Icons.Filled.Memory, Color(0xFFFB8C00)),
     Category("audio", "Audio", "Software volume boost up to 200%", Icons.Filled.VolumeUp, Color(0xFF43A047)),
     Category("subtitle", "Subtitle", "Online subtitle languages and subtitle gestures", Icons.Filled.Subtitles, Color(0xFF5E35B1)),
-    Category("general", "Theme & General", "Theme, accent color, backup & restore, watch history", Icons.Filled.Palette, Color(0xFF546E7A))
+    Category("general", "General", "Clear watch history, clear thumbnails cache, backup & restore", Icons.Filled.Palette, Color(0xFF546E7A)),
+    Category("development", "Development", "Engine, shaders, deinterlace, build diagnostics", Icons.Filled.Code, Color(0xFF37474F)),
+    Category("language", "App Language", "System default / English / العربية", Icons.Filled.Language, Color(0xFF00695C))
 )
 
 @Composable
@@ -141,10 +145,8 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                         Modifier.fillMaxWidth().clickable { category = c.id }.padding(horizontal = 16.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.size(42.dp).background(c.color, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(c.icon, c.title, tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(Modifier.width(14.dp))
+                        Icon(c.icon, c.title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(c.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(c.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -304,32 +306,78 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             }
                         }
                         SwitchRow("Subtitle gestures (drag on subtitles)", settings.subGestures) { FluxSettings.setSubGestures(it) }
+                        SectionLabel("Default text encoding (external .srt)")
+                        Row {
+                            listOf("auto" to "Auto", "UTF-8" to "UTF-8", "windows-1256" to "Arabic", "ISO-8859-6" to "Arabic ISO").forEach { (cp, label) ->
+                                FilterChip(selected = settings.subCodepage == cp, onClick = { FluxSettings.setSubCodepage(cp) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
                         Text(
                             "Font, italic, shadow, alignment, ASS handling and sync live in the player's subtitle sheets and are remembered between sessions.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
                         )
                     }
+                    "development" -> {
+                        val pkg = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+                        SectionLabel("Diagnostics")
+                        listOf(
+                            "Engine" to "libmpv (mpv 0.42) · io.github.midasvo:libmpv 1.4.0",
+                            "App" to "FluxPlayer ${pkg?.versionName ?: "?"} (build ${if (pkg == null) 0 else if (android.os.Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()})",
+                            "Android" to "Android ${android.os.Build.VERSION.RELEASE} · API ${android.os.Build.VERSION.SDK_INT}",
+                            "Device" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+                        ).forEach { (k, v) ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                Text(k, modifier = Modifier.width(80.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                                Text(v, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        Text(
+                            "GLSL shaders, deinterlace and pitch correction are per-video tools: open any video, then use the ⋮ menu and the quick-tools row in the player. Decoder diagnostics (live HW/HW+/SW state and automatic fallback) are on the decoder badge in the player's top bar.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    "language" -> {
+                        SectionLabel("App language")
+                        listOf("system" to "System Default", "en" to "English", "ar" to "العربية (Arabic)").forEach { (code, label) ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    FluxSettings.setAppLanguage(code)
+                                    (context as? android.app.Activity)?.recreate()
+                                }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(label, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge)
+                                if (settings.appLanguage == code) {
+                                    Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text(
+                            "Arabic switches the app to a right-to-left layout and Arabic date/number formats immediately. Full Arabic translation of every label is being rolled out progressively.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
                     "general" -> {
-                        SectionLabel("Theme")
+                        SectionLabel("Data")
                         Row {
-                            listOf("dark" to "MX Dark", "light" to "MX Blue Light", "black" to "AMOLED Black").forEach { (mode, label) ->
-                                FilterChip(selected = settings.themeMode == mode, onClick = { FluxSettings.setThemeMode(mode) }, label = { Text(label) })
-                                Spacer(Modifier.width(6.dp))
-                            }
-                        }
-                        SectionLabel("Accent color")
-                        Row {
-                            listOf(0xFF1E88E5L to "MX Blue", 0xFF03A9F4L to "Sky", 0xFF00BFA5L to "Teal", 0xFFFFB300L to "Amber").forEach { (hex, name) ->
-                                FilterChip(selected = settings.accent == hex, onClick = { FluxSettings.setAccent(hex) }, label = { Text(name) })
-                                Spacer(Modifier.width(6.dp))
-                            }
-                        }
-                        Row {
-                            listOf(0xFFE53935L to "Red", 0xFF43A047L to "Green", 0xFF7C4DFFL to "Violet").forEach { (hex, name) ->
-                                FilterChip(selected = settings.accent == hex, onClick = { FluxSettings.setAccent(hex) }, label = { Text(name) })
-                                Spacer(Modifier.width(6.dp))
-                            }
+                            OutlinedButton(onClick = {
+                                scope.launch { dao.clearHistory(); Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show() }
+                            }) { Text("Clear watch history") }
+                            Spacer(Modifier.width(10.dp))
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val loader = coil.Coil.imageLoader(context)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching { loader.diskCache?.clear() }
+                                    }
+                                    loader.memoryCache?.clear()
+                                    Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
+                                }
+                            }) { Text("Clear thumbnails cache") }
                         }
                         SectionLabel("Backup & restore")
                         Text("Exports your watch history and bookmarks as one local JSON file. No cloud, no account.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -353,10 +401,6 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                                 IconButton(onClick = { scope.launch { dao.deleteHistory(entry.mediaKey) } }) { Icon(Icons.Filled.Delete, "Remove") }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = {
-                            scope.launch { dao.clearHistory(); Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show() }
-                        }) { Text("Clear watch history") }
                         Spacer(Modifier.height(28.dp))
                     }
                 }
