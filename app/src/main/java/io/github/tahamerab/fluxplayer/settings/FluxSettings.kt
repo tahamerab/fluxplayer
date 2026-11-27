@@ -61,7 +61,7 @@ object FluxSettings {
         _state.value = SettingsState(
             seekSeconds = prefs!!.getInt("seek_seconds", 10),
             resumeMode = prefs!!.getString("resume_mode", "ask") ?: "ask",
-            accent = prefs!!.getLong("accent", 0xFF2196F3).let { if (it == 0xFF03A9F4L) 0xFF2196F3 else it } // migrate the old forced default to MX Blue,
+            accent = prefs!!.getLong("accent", 0xFF2196F3).let { if (it == 0xFF03A9F4L) 0xFF2196F3 else it }, // migrate the old forced default to MX Blue
             lightTheme = theme == "light",
             homeView = prefs!!.getString("home_view", "folders") ?: "folders",
             layoutGrid = prefs!!.getBoolean("layout_grid", true),
