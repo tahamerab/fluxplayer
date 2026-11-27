@@ -3,37 +3,158 @@ package io.github.tahamerab.fluxplayer.player
 import android.content.Context
 import android.view.Surface
 import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+data class TrackInfo(
+    val index: Int, val id: Int, val type: String,
+    val title: String?, val lang: String?, val selected: Boolean, val external: Boolean
+) {
+    val label: String get() = buildString {
+        append(title ?: lang ?: "Track ${id}")
+        if (lang != null && title != null) append(" · $lang")
+        if (external) append(" · ext")
+    }
+}
+
+data class PlayerState(
+    val timePosSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val paused: Boolean = true,
+    val eofReached: Boolean = false,
+    val speed: Double = 1.0,
+    val volume: Int = 100,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val currentSubText: String = "",
+    val fileLoaded: Boolean = false
+)
 
 /**
- * Thin, lifecycle-safe wrapper around libmpv (io.github.midasvo:libmpv).
- * Phase 1: verified engine creation with the spec's playback defaults.
- * Phase 2 builds the full gesture player surface on top of this.
+ * Full libmpv engine wrapper (io.github.midasvo:libmpv 1.4.0).
+ * State is polled at 4 Hz from mpv properties into a StateFlow — simple and robust.
  */
 class MpvEngine private constructor(private val mpv: MPVLib) {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _state = MutableStateFlow(PlayerState())
+    val state: StateFlow<PlayerState> = _state
+    private var pollJob: Job? = null
+
     companion object {
         fun create(context: Context): MpvEngine {
-            val mpv = MPVLib.create(context.applicationContext) ?: error("libmpv failed to create a native instance")
-            // Hybrid decoding: hardware first, seamless software fallback (spec §1).
+            val mpv = MPVLib.create(context.applicationContext)
+                ?: error("libmpv failed to create a native instance")
+            // Hybrid decoding: hardware first, seamless software fallback.
             mpv.setOptionString("hwdec", "auto")
             mpv.setOptionString("vo", "gpu")
             mpv.setOptionString("gpu-context", "android")
-            // HDR -> SDR tone mapping so HDR sources are not washed out on SDR panels.
+            // HDR -> SDR tone mapping (spec: bt.2446a) so HDR is not washed out on SDR panels.
             mpv.setOptionString("tone-mapping", "bt.2446a")
             mpv.setOptionString("audio-pitch-correction", "yes")
+            // Software volume boost headroom (gestures can push beyond 100%).
+            mpv.setOptionString("volume-max", "300")
             mpv.setOptionString("cache", "yes")
+            mpv.setOptionString("demuxer-max-bytes", "64MiB")
+            // Keep subtitle rendering via libass with embedded fonts.
+            mpv.setOptionString("sub-ass", "yes")
+            mpv.setOptionString("keep-open", "yes")
             mpv.init()
-            return MpvEngine(mpv)
+            return MpvEngine(mpv).also { it.startPolling() }
         }
     }
 
+    private fun startPolling() {
+        pollJob = scope.launch {
+            while (isActive) {
+                runCatching {
+                    _state.value = PlayerState(
+                        timePosSec = mpv.getPropertyDouble("time-pos") ?: 0.0,
+                        durationSec = mpv.getPropertyDouble("duration") ?: 0.0,
+                        paused = mpv.getPropertyBoolean("pause") ?: true,
+                        eofReached = mpv.getPropertyBoolean("eof-reached") ?: false,
+                        speed = mpv.getPropertyDouble("speed") ?: 1.0,
+                        volume = mpv.getPropertyInt("volume") ?: 100,
+                        videoWidth = mpv.getPropertyInt("video-params/w") ?: 0,
+                        videoHeight = mpv.getPropertyInt("video-params/h") ?: 0,
+                        currentSubText = mpv.getPropertyString("sub-text") ?: "",
+                        fileLoaded = (mpv.getPropertyString("path") != null)
+                    )
+                }
+                delay(250)
+            }
+        }
+    }
+
+    // --- transport ---
     fun attachSurface(surface: Surface) = mpv.attachSurface(surface)
     fun detachSurface() = mpv.detachSurface()
     fun loadFile(path: String) = mpv.command(arrayOf("loadfile", path))
+    fun stop() = mpv.command(arrayOf("stop"))
     fun setPaused(paused: Boolean) = mpv.setPropertyBoolean("pause", paused)
-    fun seekAbsolute(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "absolute"))
-    fun timePosSeconds(): Double? = mpv.getPropertyDouble("time-pos")
-    fun destroy() = mpv.destroy()
+    fun togglePause() = setPaused(!(_state.value.paused))
+    fun seekAbsolute(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "absolute", "exact"))
+    fun seekRelative(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "relative", "exact"))
+    fun setSpeed(speed: Double) = mpv.setPropertyDouble("speed", speed)
+    fun setVolume(volume: Int) = mpv.setPropertyInt("volume", volume.coerceIn(0, 300))
+    fun setHwdec(mode: String) { setPropertyLater("hwdec", mode) }
+    private fun setPropertyLater(name: String, value: String) = mpv.setPropertyString(name, value)
+
+    // --- tracks ---
+    fun tracks(): List<TrackInfo> {
+        val count = mpv.getPropertyInt("track-list/count") ?: 0
+        return (0 until count).mapNotNull { i ->
+            val type = mpv.getPropertyString("track-list/$i/type") ?: return@mapNotNull null
+            TrackInfo(
+                index = i,
+                id = mpv.getPropertyInt("track-list/$i/id") ?: i,
+                type = type,
+                title = mpv.getPropertyString("track-list/$i/title"),
+                lang = mpv.getPropertyString("track-list/$i/lang"),
+                selected = mpv.getPropertyBoolean("track-list/$i/selected") ?: false,
+                external = mpv.getPropertyBoolean("track-list/$i/external") ?: false
+            )
+        }
+    }
+    fun setAudioTrack(id: Int) = mpv.setPropertyInt("aid", id)
+    fun setVideoTrack(id: Int) = mpv.setPropertyInt("vid", id)
+    fun setSubTrack(id: Int?) = if (id == null) mpv.setPropertyString("sid", "no") else mpv.setPropertyInt("sid", id)
+    fun setSecondarySubTrack(id: Int?) = if (id == null) mpv.setPropertyString("secondary-sid", "no") else mpv.setPropertyInt("secondary-sid", id)
+    fun addSubFile(path: String) = mpv.command(arrayOf("sub-add", path, "select"))
+    fun addAudioFile(path: String) = mpv.command(arrayOf("audio-add", path, "select"))
+
+    // --- subtitles & audio sync / dsp ---
+    fun setSubDelay(sec: Double) = mpv.setPropertyDouble("sub-delay", sec)
+    fun subDelay(): Double = mpv.getPropertyDouble("sub-delay") ?: 0.0
+    fun setAudioDelay(sec: Double) = mpv.setPropertyDouble("audio-delay", sec)
+    fun audioDelay(): Double = mpv.getPropertyDouble("audio-delay") ?: 0.0
+    fun setSubScale(scale: Double) = mpv.setPropertyDouble("sub-scale", scale)
+    fun setSubPos(pos: Int) = mpv.setPropertyInt("sub-pos", pos)
+    fun subStart(): Double? = mpv.getPropertyDouble("sub-start")
+    fun subEnd(): Double? = mpv.getPropertyDouble("sub-end")
+    fun setAudioFilters(af: String) = mpv.setPropertyString("af", af)
+    fun clearAudioFilters() = mpv.setPropertyString("af", "")
+
+    // --- A-B loop ---
+    fun setAbLoopA(sec: Double) = mpv.setPropertyDouble("ab-loop-a", sec)
+    fun setAbLoopB(sec: Double) = mpv.setPropertyDouble("ab-loop-b", sec)
+    fun clearAbLoop() { mpv.setPropertyString("ab-loop-a", "no"); mpv.setPropertyString("ab-loop-b", "no") }
+
+    // --- video geometry / shaders / capture ---
+    fun setVideoZoom(log2Scale: Double) = mpv.setPropertyDouble("video-zoom", log2Scale)
+    fun setVideoPan(x: Double, y: Double) { mpv.setPropertyDouble("video-pan-x", x); mpv.setPropertyDouble("video-pan-y", y) }
+    fun setAspectOverride(value: String) = mpv.setPropertyString("video-aspect-override", value)
+    fun setShaders(paths: List<String>) = mpv.setPropertyString("glsl-shaders", paths.joinToString(":"))
+    fun clearShaders() = mpv.setPropertyString("glsl-shaders", "")
+    fun screenshotToFile(path: String, withSubtitles: Boolean) =
+        mpv.command(arrayOf("screenshot-to-file", path, if (withSubtitles) "subtitles" else "video"))
 
     val mpvVersion: String get() = mpv.getPropertyString("mpv-version") ?: "unknown"
+
+    fun destroy() {
+        pollJob?.cancel()
+        scope.cancel()
+        runCatching { mpv.destroy() }
+    }
 }
