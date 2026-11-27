@@ -1,6 +1,7 @@
 package io.github.tahamerab.fluxplayer
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -221,20 +222,6 @@ private fun LibraryScreen(
             }
         }
     }
-    LaunchedEffect(toolNonce) {
-        if (toolNonce > 0) {
-            val resume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
-            val resumeItem = items.firstOrNull { it.mediaKey == resume?.mediaKey }
-            when (toolRequest) {
-                "extract" -> if (resumeItem != null) extractAudioOf(resumeItem)
-                    else Toast.makeText(context, "Play a video first", Toast.LENGTH_SHORT).show()
-                "trim" -> if (resumeItem != null && resume != null) {
-                    context.startActivity(PlayerActivity.intent(context, resumeItem.uri.toString(), resumeItem.title, resumeItem.mediaKey, resume.positionMs))
-                    Toast.makeText(context, "Use \u22EE \u2192 Trim in the player", Toast.LENGTH_LONG).show()
-                } else Toast.makeText(context, "Play a video first", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
     var searchActive by remember { mutableStateOf(false) }
     var selectMode by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(FluxSettings.current().sortField) }
@@ -253,6 +240,21 @@ private fun LibraryScreen(
     var renameItem by remember { mutableStateOf<MediaItem?>(null) }
     val history by dao.historyFlow().collectAsState(initial = emptyList())
     val historyByKey = remember(history) { history.associateBy { it.mediaKey } }
+
+    LaunchedEffect(toolNonce) {
+        if (toolNonce > 0) {
+            val resume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
+            val resumeItem = items.firstOrNull { it.mediaKey == resume?.mediaKey }
+            when (toolRequest) {
+                "extract" -> if (resumeItem != null) extractAudioOf(resumeItem)
+                    else Toast.makeText(context, "Play a video first", Toast.LENGTH_SHORT).show()
+                "trim" -> if (resumeItem != null && resume != null) {
+                    context.startActivity(PlayerActivity.intent(context, resumeItem.uri.toString(), resumeItem.title, resumeItem.mediaKey, resume.positionMs))
+                    Toast.makeText(context, "Use \u22EE \u2192 Trim in the player", Toast.LENGTH_LONG).show()
+                } else Toast.makeText(context, "Play a video first", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(granted, reloadTick) {
         if (granted) { loading = true; items = LibraryRepository.loadVideos(context); loading = false }
