@@ -60,6 +60,8 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
             // Keep subtitle rendering via libass with embedded fonts.
             mpv.setOptionString("sub-ass", "yes")
             mpv.setOptionString("keep-open", "yes")
+            // Auto-load sidecar subtitles sitting next to the video file (MX-style).
+            mpv.setOptionString("sub-auto", "fuzzy")
             mpv.init()
             return MpvEngine(mpv).also { it.startPolling() }
         }
@@ -149,6 +151,19 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun clearShaders() = mpv.setPropertyString("glsl-shaders", "")
     fun screenshotToFile(path: String, withSubtitles: Boolean) =
         mpv.command(arrayOf("screenshot-to-file", path, if (withSubtitles) "subtitles" else "video"))
+
+    // --- MX-parity extras ---
+    fun setDeinterlace(on: Boolean) = mpv.setPropertyString("deinterlace", if (on) "yes" else "no")
+    fun setPanscan(value: Double) = mpv.setPropertyDouble("panscan", value)
+    fun setPitchCorrection(on: Boolean) = mpv.setPropertyString("audio-pitch-correction", if (on) "yes" else "no")
+    fun subSeek(direction: Int) = mpv.command(arrayOf("sub-seek", direction.toString()))
+    fun setSubColor(hex: String) = mpv.setPropertyString("sub-color", hex)
+    fun setSubBackColor(hex: String) = mpv.setPropertyString("sub-back-color", hex)
+    fun setSubBold(on: Boolean) = mpv.setPropertyString("sub-bold", if (on) "yes" else "no")
+    fun setSubBorderSize(size: Double) = mpv.setPropertyDouble("sub-border-size", size)
+    fun setSubFontSize(size: Int) = mpv.setPropertyInt("sub-font-size", size)
+    fun setSubCodepage(cp: String) = mpv.setPropertyString("sub-codepage", cp)
+    fun setAudioOnly(on: Boolean) = mpv.setPropertyString("vid", if (on) "no" else "auto")
 
     val mpvVersion: String get() = mpv.getPropertyString("mpv-version") ?: "unknown"
 

@@ -11,7 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +40,10 @@ import io.github.tahamerab.fluxplayer.data.FluxDatabase
 import io.github.tahamerab.fluxplayer.data.LibraryRepository
 import io.github.tahamerab.fluxplayer.data.MediaItem
 import io.github.tahamerab.fluxplayer.player.PlayerActivity
+import io.github.tahamerab.fluxplayer.player.PlayerController
+import io.github.tahamerab.fluxplayer.settings.FluxSettings
+import io.github.tahamerab.fluxplayer.tools.AudioExtractor
+import java.io.File
 import io.github.tahamerab.fluxplayer.vault.VaultItem
 import io.github.tahamerab.fluxplayer.vault.VaultManager
 import kotlinx.coroutines.launch
@@ -52,7 +58,15 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = AmoledScheme) {
+            val settings by FluxSettings.state.collectAsState()
+            val accentColor = Color(settings.accent)
+            val scheme = if (settings.lightTheme) {
+                lightColorScheme(primary = accentColor, background = Color(0xFFF7F5FA), surface = Color.White)
+            } else {
+                darkColorScheme(background = Color.Black, surface = Color(0xFF0A0A0A), primary = accentColor,
+                    onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2))
+            }
+            MaterialTheme(colorScheme = scheme) {
                 FluxRoot()
             }
         }
@@ -115,6 +129,11 @@ private fun LibraryScreen() {
     var bucket by remember { mutableStateOf<String?>(null) }
     var grid by remember { mutableStateOf(true) }
     var showUrl by remember { mutableStateOf(false) }
+    var sortBy by remember { mutableStateOf("date") }
+    var showSort by remember { mutableStateOf(false) }
+    var menuItem by remember { mutableStateOf<MediaItem?>(null) }
+    var propsItem by remember { mutableStateOf<MediaItem?>(null) }
+    var renameItem by remember { mutableStateOf<MediaItem?>(null) }
     val history by dao.historyFlow().collectAsState(initial = emptyList())
     val historyByKey = remember(history) { history.associateBy { it.mediaKey } }
 
@@ -130,6 +149,7 @@ private fun LibraryScreen() {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("FluxPlayer", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = { showSort = true }) { Icon(Icons.Filled.Sort, "Sort") }
             IconButton(onClick = { filePicker.launch(arrayOf("video/*", "audio/*")) }) { Icon(Icons.Filled.FolderOpen, "Open file") }
             IconButton(onClick = { showUrl = true }) { Icon(Icons.Filled.Link, "Open URL") }
             IconButton(onClick = { grid = !grid }) { Icon(if (grid) Icons.Filled.ViewList else Icons.Filled.GridView, "Layout") }
@@ -166,8 +186,11 @@ private fun LibraryScreen() {
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1035)),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable {
                     val item = items.firstOrNull { it.mediaKey == resume.mediaKey }
-                    if (item != null) context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, resume.positionMs))
-                    else context.startActivity(PlayerActivity.intent(context, resume.sourceUri, resume.title, resume.mediaKey, resume.positionMs))
+                    if (item != null) {
+                        val queueItems = filtered.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
+                        PlayerController.setQueue(queueItems, filtered.indexOf(item).coerceAtLeast(0))
+                        context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, resume.positionMs))
+                    } else context.startActivity(PlayerActivity.intent(context, resume.sourceUri, resume.title, resume.mediaKey, resume.positionMs))
                 }
             ) {
                 Column(Modifier.padding(12.dp)) {
@@ -187,6 +210,21 @@ private fun LibraryScreen() {
         }
         val filtered = items.filter {
             (bucket == null || it.bucket == bucket) && (query.isBlank() || it.title.contains(query, ignoreCase = true))
+        }.let { list ->
+            when (sortBy) {
+                "name" -> list.sortedBy { it.title.lowercase() }
+                "size" -> list.sortedByDescending { it.sizeBytes }
+                "duration" -> list.sortedByDescending { it.durationMs }
+                else -> list
+            }
+        }
+
+        fun playItem(item: MediaItem) {
+            val queueItems = filtered.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
+            PlayerController.setQueue(queueItems, filtered.indexOf(item).coerceAtLeast(0))
+            val start = if (FluxSettings.current().resumeMode == "always")
+                historyByKey[item.mediaKey]?.takeIf { !it.completed }?.positionMs ?: 0 else 0
+            context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, start))
         }
         if (filtered.isEmpty()) {
             Text("No videos found on this device yet.", color = Color.Gray, modifier = Modifier.padding(top = 20.dp))
@@ -195,19 +233,15 @@ private fun LibraryScreen() {
         if (grid) {
             LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { item ->
-                    MediaCard(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs) {
-                        val start = historyByKey[item.mediaKey]?.takeIf { !it.completed }?.positionMs ?: 0
-                        context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, start))
-                    }
+                    MediaCard(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
+                        onClick = { playItem(item) }, onLongPress = { menuItem = item })
                 }
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { item ->
-                    MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs) {
-                        val start = historyByKey[item.mediaKey]?.takeIf { !it.completed }?.positionMs ?: 0
-                        context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, start))
-                    }
+                    MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
+                        onClick = { playItem(item) }, onLongPress = { menuItem = item })
                 }
             }
         }
@@ -236,11 +270,118 @@ private fun LibraryScreen() {
             dismissButton = { TextButton(onClick = { showUrl = false }) { Text("Cancel") } }
         )
     }
+
+    if (showSort) {
+        AlertDialog(
+            onDismissRequest = { showSort = false },
+            title = { Text("Sort videos by") },
+            text = {
+                Column {
+                    listOf("date" to "Date added (newest)", "name" to "Name", "size" to "Size", "duration" to "Duration").forEach { (key, label) ->
+                        TextButton(onClick = { sortBy = key; showSort = false }) {
+                            Text((if (sortBy == key) "✓ " else "") + label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showSort = false }) { Text("Close") } }
+        )
+    }
+
+    val scope = rememberCoroutineScope()
+    menuItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { menuItem = null },
+            title = { Text(item.title, maxLines = 2) },
+            text = {
+                Column {
+                    TextButton(onClick = { playItem(item); menuItem = null }) { Text("▶ Play") }
+                    TextButton(onClick = {
+                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "video/*"; putExtra(android.content.Intent.EXTRA_STREAM, item.uri)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(share, "Share video"))
+                        menuItem = null
+                    }) { Text("Share…") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val vault = VaultManager(context)
+                            if (!vault.isPinSet()) Toast.makeText(context, "Create the vault PIN first (Vault tab)", Toast.LENGTH_LONG).show()
+                            else if (vault.importUri(item.uri, item.title) != null) Toast.makeText(context, "Copied into Private Vault", Toast.LENGTH_SHORT).show()
+                            else Toast.makeText(context, "Vault import failed", Toast.LENGTH_SHORT).show()
+                        }
+                        menuItem = null
+                    }) { Text("Move a copy to Private Vault") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val path = item.path?.takeIf { File(it).canRead() } ?: run {
+                                val f = File(context.cacheDir, "extract_${item.id}")
+                                context.contentResolver.openInputStream(item.uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                                f.absolutePath
+                            }
+                            val uri = AudioExtractor.extract(context, path, item.title)
+                            Toast.makeText(context, if (uri != null) "Audio saved to Music/FluxPlayer" else "Audio extraction failed", Toast.LENGTH_LONG).show()
+                        }
+                        menuItem = null
+                    }) { Text("Extract audio (MP3/M4A)") }
+                    TextButton(onClick = { propsItem = item; menuItem = null }) { Text("Properties") }
+                    TextButton(onClick = { renameItem = item; menuItem = null }) { Text("Rename") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val deleted = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
+                            Toast.makeText(context, if (deleted > 0) "Deleted — reopen the library to refresh" else "Delete needs system confirmation or failed", Toast.LENGTH_LONG).show()
+                        }
+                        menuItem = null
+                    }) { Text("Delete", color = Color(0xFFEF5350)) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { menuItem = null }) { Text("Close") } }
+        )
+    }
+
+    propsItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { propsItem = null },
+            title = { Text("Properties") },
+            text = {
+                Text("Name: ${item.title}\nFolder: ${item.bucket}\nSize: ${fmtSize(item.sizeBytes)}\nDuration: ${fmtDur(item.durationMs)}\nResolution: ${item.width}×${item.height}\nPath: ${item.path ?: item.uri}")
+            },
+            confirmButton = { TextButton(onClick = { propsItem = null }) { Text("OK") } }
+        )
+    }
+
+    renameItem?.let { item ->
+        var newName by remember(item.id) { mutableStateOf(item.title) }
+        AlertDialog(
+            onDismissRequest = { renameItem = null },
+            title = { Text("Rename") },
+            text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        val ok = runCatching {
+                            val values = android.content.ContentValues().apply {
+                                put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, newName)
+                            }
+                            context.contentResolver.update(item.uri, values, null, null) > 0
+                        }.getOrDefault(false)
+                        Toast.makeText(context, if (ok) "Renamed — reopen the library to refresh" else "Rename not allowed for this file", Toast.LENGTH_LONG).show()
+                    }
+                    renameItem = null
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renameItem = null }) { Text("Cancel") } }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.clickable { onClick() }) {
+private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
         Column {
             Box {
                 AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
@@ -263,9 +404,10 @@ private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.fillMaxWidth().clickable { onClick() }) {
+private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
                 modifier = Modifier.width(110.dp).aspectRatio(16f / 9f).background(Color(0xFF1E1E1E)))
@@ -403,6 +545,49 @@ private fun SettingsScreen() {
             Button(onClick = { exportLauncher.launch("fluxplayer-backup.json") }) { Text("Export backup") }
             Spacer(Modifier.width(10.dp))
             OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("Import backup") }
+        }
+        Spacer(Modifier.height(22.dp))
+        Text("Playback", style = MaterialTheme.typography.titleMedium)
+        val settings by FluxSettings.state.collectAsState()
+        Text("Double-tap seek amount", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf(5, 10, 15, 30).forEach { sec ->
+                FilterChip(selected = settings.seekSeconds == sec, onClick = { FluxSettings.setSeekSeconds(sec) }, label = { Text("${sec}s") })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Resume behaviour", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf("ask" to "Ask me", "always" to "Always resume", "never" to "Start over").forEach { (mode, label) ->
+                FilterChip(selected = settings.resumeMode == mode, onClick = { FluxSettings.setResumeMode(mode) }, label = { Text(label) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+        Row {
+            listOf(0xFF7C4DFFL to "Violet", 0xFF00BFA5L to "Teal", 0xFFFFB300L to "Amber", 0xFFE53935L to "Red", 0xFF43A047L to "Green", 0xFF1E88E5L to "Blue").forEach { (hex, name) ->
+                FilterChip(selected = settings.accent == hex, onClick = { FluxSettings.setAccent(hex) }, label = { Text(name) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Light theme (library)", modifier = Modifier.weight(1f))
+            Switch(checked = settings.lightTheme, onCheckedChange = { FluxSettings.setLightTheme(it) })
+        }
+        Spacer(Modifier.height(22.dp))
+        Text("Watch history", style = MaterialTheme.typography.titleMedium)
+        val historyList by dao.historyFlow().collectAsState(initial = emptyList())
+        if (historyList.isEmpty()) Text("Nothing watched yet.", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        historyList.take(15).forEach { entry ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    Text("${fmtDur(entry.positionMs)} / ${fmtDur(entry.durationMs)}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                }
+                IconButton(onClick = { scope.launch { dao.deleteHistory(entry.mediaKey) } }) { Icon(Icons.Filled.Delete, "Remove") }
+            }
         }
         Spacer(Modifier.height(22.dp))
         Text("Data", style = MaterialTheme.typography.titleMedium)

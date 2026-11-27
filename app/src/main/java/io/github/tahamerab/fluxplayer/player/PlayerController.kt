@@ -16,6 +16,16 @@ object PlayerController {
     private var historyJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    enum class RepeatMode { OFF, ALL, ONE, SHUFFLE }
+    data class QueueItem(val source: String, val title: String, val key: String)
+
+    var queue: List<QueueItem> = emptyList()
+        private set
+    var queueIndex: Int = -1
+        private set
+    var repeatMode: RepeatMode = RepeatMode.ALL
+    private var lastEofHandledAt: Long = 0
+
     var currentKey: String = ""
         private set
     var currentTitle: String = ""
@@ -73,6 +83,39 @@ object PlayerController {
     fun attachSurface(surface: Surface) = engine?.attachSurface(surface)
     fun detachSurface() = engine?.detachSurface()
 
+    fun setQueue(items: List<QueueItem>, startIndex: Int) {
+        queue = items; queueIndex = startIndex
+    }
+
+    fun playNext(manual: Boolean = false) {
+        if (queue.isEmpty()) return
+        val next = when {
+            repeatMode == RepeatMode.SHUFFLE && queue.size > 1 -> (queue.indices - queueIndex).random()
+            else -> queueIndex + 1
+        }
+        if (next in queue.indices) {
+            queueIndex = next
+            val item = queue[next]
+            appContext?.let { play(it, item.source, item.title, item.key) }
+        } else if (manual || repeatMode == RepeatMode.ALL) {
+            if (queue.isNotEmpty()) {
+                queueIndex = 0
+                val item = queue[0]
+                appContext?.let { play(it, item.source, item.title, item.key) }
+            }
+        }
+    }
+
+    fun playPrevious() {
+        if (queue.isEmpty()) return
+        val prev = queueIndex - 1
+        if (prev in queue.indices) {
+            queueIndex = prev
+            val item = queue[prev]
+            appContext?.let { play(it, item.source, item.title, item.key) }
+        }
+    }
+
     private fun startHistoryTracking() {
         historyJob?.cancel()
         val ctx = appContext ?: return
@@ -82,6 +125,14 @@ object PlayerController {
                 delay(5_000)
                 val eng = engine ?: break
                 val st = eng.state.value
+                // Auto-advance on end of file (playlist behaviour)
+                if (st.eofReached && st.fileLoaded && System.currentTimeMillis() - lastEofHandledAt > 3000) {
+                    lastEofHandledAt = System.currentTimeMillis()
+                    when {
+                        repeatMode == RepeatMode.ONE -> eng.seekAbsolute(0.0)
+                        queue.isNotEmpty() -> playNext()
+                    }
+                }
                 if (st.fileLoaded && st.durationSec > 0) {
                     dao.upsertHistory(
                         WatchEntry(
