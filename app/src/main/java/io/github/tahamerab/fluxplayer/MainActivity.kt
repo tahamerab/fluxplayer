@@ -887,6 +887,48 @@ private fun SettingsScreen() {
                 Spacer(Modifier.width(6.dp))
             }
         }
+        Spacer(Modifier.height(14.dp))
+        Text("Default decoder", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf("hwplus" to "HW+", "hw" to "HW", "sw" to "SW").forEach { (mode, label) ->
+                FilterChip(selected = settings.decoderMode == mode, onClick = { FluxSettings.setDecoderMode(mode) }, label = { Text(label) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Follow system brightness", modifier = Modifier.weight(1f))
+            Switch(checked = settings.followSystemBrightness, onCheckedChange = { FluxSettings.setFollowSystemBrightness(it) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Volume boost up to 200%", modifier = Modifier.weight(1f))
+            Switch(checked = settings.volumeBoost, onCheckedChange = { FluxSettings.setVolumeBoost(it) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Double-tap center = Play/Pause", modifier = Modifier.weight(1f))
+            Switch(checked = settings.doubleTapCenterPlayPause, onCheckedChange = { FluxSettings.setDoubleTapCenterPlayPause(it) })
+        }
+        Text("Seek gesture sensitivity", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf(0.5f to "0.5x", 1.0f to "1x", 2.0f to "2x").forEach { (v, label) ->
+                FilterChip(selected = settings.seekSensitivity == v, onClick = { FluxSettings.setSeekSensitivity(v) }, label = { Text(label) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Text("Screen lock type", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf("standard" to "Standard Lock", "kids" to "Kids Lock").forEach { (mode, label) ->
+                FilterChip(selected = settings.lockMode == mode, onClick = { FluxSettings.setLockMode(mode) }, label = { Text(label) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Kids Lock touch effects", modifier = Modifier.weight(1f))
+            Switch(checked = settings.kidsTouchEffects, onCheckedChange = { FluxSettings.setKidsTouchEffects(it) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Show remaining time", modifier = Modifier.weight(1f))
+            Switch(checked = settings.showRemainingTime, onCheckedChange = { FluxSettings.setShowRemainingTime(it) })
+        }
         Spacer(Modifier.height(22.dp))
         Text("Appearance", style = MaterialTheme.typography.titleMedium)
         Row {

@@ -17,7 +17,16 @@ data class SettingsState(
     val themeMode: String = "dark",      // dark | light | black (True Black AMOLED)
     val excludedFolders: Set<String> = emptySet(),  // bucket names hidden from the library
     val scanRoots: Set<String> = emptySet(),        // if non-empty, only paths under these prefixes are shown
-    val defaultUserAgent: String = ""
+    val defaultUserAgent: String = "",
+    // --- Phase 2 player preferences ---
+    val decoderMode: String = "hwplus",  // hw | hwplus | sw
+    val followSystemBrightness: Boolean = true,
+    val volumeBoost: Boolean = true,     // allow 100-200% software boost
+    val doubleTapCenterPlayPause: Boolean = true,
+    val seekSensitivity: Float = 1.0f,   // multiplier for horizontal scrub distance
+    val lockMode: String = "standard",   // standard | kids
+    val kidsTouchEffects: Boolean = true,
+    val showRemainingTime: Boolean = false
 )
 
 /** Small persisted settings store (SharedPreferences + StateFlow for instant UI updates). */
@@ -43,7 +52,15 @@ object FluxSettings {
             themeMode = theme,
             excludedFolders = prefs!!.getStringSet("excluded_folders", emptySet()) ?: emptySet(),
             scanRoots = prefs!!.getStringSet("scan_roots", emptySet()) ?: emptySet(),
-            defaultUserAgent = prefs!!.getString("default_user_agent", "") ?: ""
+            defaultUserAgent = prefs!!.getString("default_user_agent", "") ?: "",
+            decoderMode = prefs!!.getString("decoder_mode", "hwplus") ?: "hwplus",
+            followSystemBrightness = prefs!!.getBoolean("follow_system_brightness", true),
+            volumeBoost = prefs!!.getBoolean("volume_boost", true),
+            doubleTapCenterPlayPause = prefs!!.getBoolean("dt_center_pp", true),
+            seekSensitivity = prefs!!.getFloat("seek_sensitivity", 1.0f),
+            lockMode = prefs!!.getString("lock_mode", "standard") ?: "standard",
+            kidsTouchEffects = prefs!!.getBoolean("kids_touch_effects", true),
+            showRemainingTime = prefs!!.getBoolean("show_remaining", false)
         )
     }
 
@@ -62,6 +79,14 @@ object FluxSettings {
             ?.putStringSet("excluded_folders", new.excludedFolders)
             ?.putStringSet("scan_roots", new.scanRoots)
             ?.putString("default_user_agent", new.defaultUserAgent)
+            ?.putString("decoder_mode", new.decoderMode)
+            ?.putBoolean("follow_system_brightness", new.followSystemBrightness)
+            ?.putBoolean("volume_boost", new.volumeBoost)
+            ?.putBoolean("dt_center_pp", new.doubleTapCenterPlayPause)
+            ?.putFloat("seek_sensitivity", new.seekSensitivity)
+            ?.putString("lock_mode", new.lockMode)
+            ?.putBoolean("kids_touch_effects", new.kidsTouchEffects)
+            ?.putBoolean("show_remaining", new.showRemainingTime)
             ?.apply()
     }
 
@@ -76,5 +101,13 @@ object FluxSettings {
     fun setExcludedFolders(v: Set<String>) = update(_state.value.copy(excludedFolders = v))
     fun setScanRoots(v: Set<String>) = update(_state.value.copy(scanRoots = v))
     fun setDefaultUserAgent(v: String) = update(_state.value.copy(defaultUserAgent = v))
+    fun setDecoderMode(v: String) = update(_state.value.copy(decoderMode = v))
+    fun setFollowSystemBrightness(v: Boolean) = update(_state.value.copy(followSystemBrightness = v))
+    fun setVolumeBoost(v: Boolean) = update(_state.value.copy(volumeBoost = v))
+    fun setDoubleTapCenterPlayPause(v: Boolean) = update(_state.value.copy(doubleTapCenterPlayPause = v))
+    fun setSeekSensitivity(v: Float) = update(_state.value.copy(seekSensitivity = v))
+    fun setLockMode(v: String) = update(_state.value.copy(lockMode = v))
+    fun setKidsTouchEffects(v: Boolean) = update(_state.value.copy(kidsTouchEffects = v))
+    fun setShowRemainingTime(v: Boolean) = update(_state.value.copy(showRemainingTime = v))
     fun current(): SettingsState = _state.value
 }

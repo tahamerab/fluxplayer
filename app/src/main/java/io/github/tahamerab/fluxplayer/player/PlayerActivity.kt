@@ -48,6 +48,16 @@ import io.github.tahamerab.fluxplayer.subs.SubCue
 import io.github.tahamerab.fluxplayer.subs.SubtitleTools
 import io.github.tahamerab.fluxplayer.tools.AudioExtractor
 import io.github.tahamerab.fluxplayer.tools.TrimExporter
+import androidx.activity.compose.BackHandler
+import io.github.tahamerab.fluxplayer.ui.player.ChaptersSheet
+import io.github.tahamerab.fluxplayer.ui.player.DoubleTapRipple
+import io.github.tahamerab.fluxplayer.ui.player.KidsLockOverlay
+import io.github.tahamerab.fluxplayer.ui.player.PlayerBottomBar
+import io.github.tahamerab.fluxplayer.ui.player.PlayerEdgeMeter
+import io.github.tahamerab.fluxplayer.ui.player.PlayerQuickToolsStrip
+import io.github.tahamerab.fluxplayer.ui.player.PlayerTopBar
+import io.github.tahamerab.fluxplayer.ui.player.SeekHud
+import io.github.tahamerab.fluxplayer.ui.player.VolumeSplit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -126,7 +136,9 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
-private enum class Sheet { NONE, TRACKS, SPEED, AUDIO, MORE, BOOKMARKS, TRIM, MENU, QUEUE }
+private enum class Sheet { NONE, TRACKS, SPEED, AUDIO, MORE, BOOKMARKS, TRIM, MENU, QUEUE, CHAPTERS }
+
+private data class MeterState(val isVolume: Boolean, val percent: Int, val fraction: Float, val boost: Boolean)
 
 private fun fmt(sec: Double): String {
     if (sec.isNaN() || sec < 0) return "0:00"
@@ -136,42 +148,6 @@ private fun fmt(sec: Double): String {
 }
 
 /** MX-style seek bar: thin track, buffered layer, blue played layer, round thumb; drag or tap to seek. */
-@Composable
-private fun MxSeekBar(positionSec: Double, durationSec: Double, bufferedSec: Double, onSeek: (Double) -> Unit, modifier: Modifier = Modifier) {
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val played = if (durationSec > 0) (positionSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
-    val buffered = if (durationSec > 0) (bufferedSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
-    val shown = dragFraction ?: played
-    Box(
-        modifier.height(30.dp)
-            .pointerInput(durationSec) {
-                detectTapGestures { offset ->
-                    if (durationSec > 0) onSeek((offset.x / size.width).coerceIn(0f, 1f) * durationSec)
-                }
-            }
-            .pointerInput(durationSec) {
-                detectDragGestures(
-                    onDragStart = { offset -> dragFraction = (offset.x / size.width).coerceIn(0f, 1f) },
-                    onDrag = { change, _ -> change.consume(); dragFraction = (change.position.x / size.width).coerceIn(0f, 1f) },
-                    onDragEnd = { dragFraction?.let { onSeek(it * durationSec) }; dragFraction = null },
-                    onDragCancel = { dragFraction = null }
-                )
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF555555)))
-        Box(Modifier.fillMaxWidth(buffered).height(3.dp).background(Color(0xFF9E9E9E)))
-        Box(Modifier.fillMaxWidth(shown).height(3.dp).background(MxBlue))
-        Box(Modifier.fillMaxWidth(shown), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.size(13.dp).clip(CircleShape).background(MxBlue))
-        }
-        if (dragFraction != null) {
-            Text(fmt(shown * durationSec), color = Color.White, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.align(Alignment.TopCenter).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnterPip: () -> Unit, onBack: () -> Unit, onFinish: () -> Unit) {
@@ -187,7 +163,6 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     var locked by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(Sheet.NONE) }
     var pillText by remember { mutableStateOf<String?>(null) }
-    var pillFraction by remember { mutableStateOf<Float?>(null) }
     var seekPreview by remember { mutableStateOf<Double?>(null) }
     var transcript by remember { mutableStateOf<List<SubCue>>(emptyList()) }
     var showTranscript by remember { mutableStateOf(false) }
@@ -198,15 +173,32 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     var abB by remember { mutableStateOf<Double?>(null) }
     var baseSpeed by remember { mutableStateOf(1.0) }
     var boosting by remember { mutableStateOf(false) }
-    var showRemaining by remember { mutableStateOf(false) }
+    var showRemaining by remember { mutableStateOf(FluxSettings.current().showRemainingTime) }
     var sleepMin by remember { mutableStateOf(0) }
     var repeatMode by remember { mutableStateOf(PlayerController.repeatMode) }
     var resumePrompt by remember { mutableStateOf<Long?>(null) }
     var clockText by remember { mutableStateOf("") }
     var batteryPct by remember { mutableStateOf(-1) }
     var flashPaused by remember { mutableStateOf<Boolean?>(null) }
-    var hwdecMode by remember { mutableStateOf("mediacodec-copy") }
+    var decoderMode by remember { mutableStateOf(FluxSettings.current().decoderMode) }
+    var hwdecShown by remember { mutableStateOf(PlayerController.currentHwdec) }
     var aspectMode by remember { mutableStateOf("fit") }
+    var lockMode by remember { mutableStateOf(FluxSettings.current().lockMode) }
+    var showLockChooser by remember { mutableStateOf(false) }
+    var meter by remember { mutableStateOf<MeterState?>(null) }
+    var brightnessManual by remember { mutableStateOf(false) }
+    var zoomLog2 by remember { mutableStateOf(0.0) }
+    var panX by remember { mutableStateOf(0.0) }
+    var panY by remember { mutableStateOf(0.0) }
+    var rippleSide by remember { mutableStateOf(0) }
+    var rippleTotal by remember { mutableStateOf(0) }
+    var rippleTick by remember { mutableStateOf(0) }
+    var dtSide by remember { mutableStateOf(0) }
+    var dtAt by remember { mutableStateOf(0L) }
+    var dtTotal by remember { mutableStateOf(0) }
+    var quickOpen by remember { mutableStateOf(true) }
+    var muted by remember { mutableStateOf(false) }
+    var rotateMode by remember { mutableStateOf(0) }
 
     val bookmarks by dao.bookmarksFlow(mediaKey).collectAsState(initial = emptyList())
 
@@ -238,7 +230,16 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     LaunchedEffect(controlsVisible, state.paused) {
         if (controlsVisible && !state.paused && sheet == Sheet.NONE) { delay(3500); controlsVisible = false }
     }
-    LaunchedEffect(pillText) { if (pillText != null) { delay(750); pillText = null; pillFraction = null } }
+    LaunchedEffect(pillText) { if (pillText != null) { delay(750); pillText = null } }
+    LaunchedEffect(meter) { if (meter != null) { delay(850); meter = null } }
+    LaunchedEffect(rippleTick) { if (rippleTick > 0) { val t = rippleTick; delay(700); if (rippleTick == t) rippleTick = 0 } }
+    LaunchedEffect(Unit) {
+        PlayerController.onDecoderEvent = { msg ->
+            pillText = msg
+            hwdecShown = PlayerController.currentHwdec
+        }
+    }
+    BackHandler(enabled = locked) { /* locked: Back is blocked (Kids Lock & standard lock) */ }
     // MX-style center flash when play/pause toggles
     var firstState by remember { mutableStateOf(true) }
     LaunchedEffect(state.paused) {
@@ -278,24 +279,30 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     }
 
     fun cycleDecoder() {
-        hwdecMode = when (hwdecMode) {
-            "mediacodec-copy" -> "mediacodec"
-            "mediacodec" -> "no"
-            "no" -> "auto"
-            else -> "mediacodec-copy"
-        }
-        engine.setHwdec(hwdecMode)
-        pillText = "Decoder: " + when (hwdecMode) { "mediacodec-copy" -> "HW+"; "mediacodec" -> "HW"; "no" -> "SW"; else -> "Auto" }
+        decoderMode = when (decoderMode) { "hwplus" -> "hw"; "hw" -> "sw"; else -> "hwplus" }
+        FluxSettings.setDecoderMode(decoderMode)
+        PlayerController.switchDecoder(decoderMode)
+        hwdecShown = PlayerController.currentHwdec
     }
 
     fun cycleAspect() {
-        aspectMode = when (aspectMode) { "fit" -> "fill"; "fill" -> "16:9"; "16:9" -> "4:3"; else -> "fit" }
+        val modes = listOf("fit", "stretch", "crop", "original", "16:9", "4:3")
+        aspectMode = modes[(modes.indexOf(aspectMode) + 1) % modes.size]
+        // Reset per-mode side effects first, then apply the chosen mode (MX behaviour).
+        engine.setUnscaled(false)
+        engine.setKeepAspect(true)
+        engine.setPanscan(0.0)
+        engine.setAspectOverride("-1")
         when (aspectMode) {
-            "fit" -> { engine.setAspectOverride("-1"); engine.setPanscan(0.0) }
-            "fill" -> { engine.setAspectOverride("-1"); engine.setPanscan(1.0) }
-            else -> engine.setAspectOverride(aspectMode)
+            "stretch" -> engine.setKeepAspect(false)
+            "crop" -> engine.setPanscan(1.0)
+            "original" -> engine.setUnscaled(true)
+            "16:9", "4:3" -> engine.setAspectOverride(aspectMode)
         }
-        pillText = "Aspect: $aspectMode"
+        pillText = "Aspect: " + when (aspectMode) {
+            "fit" -> "Fit to Screen"; "stretch" -> "Stretch"; "crop" -> "Crop (Fill)"
+            "original" -> "100% (Original)"; else -> aspectMode
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -321,11 +328,22 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                             onDoubleTap = { offset ->
                                 if (locked) return@detectTapGestures
                                 val third = size.width / 3f
-                                val step = FluxSettings.current().seekSeconds.toDouble()
+                                val step = FluxSettings.current().seekSeconds
+                                val now = System.currentTimeMillis()
                                 when {
-                                    offset.x < third -> { engine.seekRelative(-step); pillText = "⏪ −${step.toInt()}s" }
-                                    offset.x > third * 2 -> { engine.seekRelative(step); pillText = "+${step.toInt()}s ⏩" }
-                                    else -> engine.togglePause()
+                                    offset.x < third -> {
+                                        if (dtSide == -1 && now - dtAt < 900) dtTotal += step else dtTotal = step
+                                        dtSide = -1; dtAt = now
+                                        engine.seekRelative(-step.toDouble())
+                                        rippleSide = -1; rippleTotal = dtTotal; rippleTick++
+                                    }
+                                    offset.x > third * 2 -> {
+                                        if (dtSide == 1 && now - dtAt < 900) dtTotal += step else dtTotal = step
+                                        dtSide = 1; dtAt = now
+                                        engine.seekRelative(step.toDouble())
+                                        rippleSide = 1; rippleTotal = dtTotal; rippleTick++
+                                    }
+                                    else -> if (FluxSettings.current().doubleTapCenterPlayPause) engine.togglePause()
                                 }
                             }
                         )
@@ -333,12 +351,16 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                     .pointerInput(locked) {
                         if (locked) return@pointerInput
                         var totalDx = 0f; var totalDy = 0f; var mode = 0
-                        var startBrightness = 0.5f; var startVolume = 100
+                        var startBrightness = 0.5f; var startVolumePercent = 100f
                         detectDragGestures(
                             onDragStart = {
                                 totalDx = 0f; totalDy = 0f; mode = 0
-                                startBrightness = activity.window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
-                                startVolume = state.volume
+                                startBrightness = when {
+                                    activity.window.attributes.screenBrightness >= 0 -> activity.window.attributes.screenBrightness
+                                    FluxSettings.current().followSystemBrightness -> VolumeSplit.systemBrightnessRatio(context)
+                                    else -> 0.5f
+                                }
+                                startVolumePercent = VolumeSplit.currentPercent(context, state.volume)
                                 controlsVisible = true
                             },
                             onDrag = { change, drag ->
@@ -349,19 +371,23 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                                 }
                                 when (mode) {
                                     1 -> {
-                                        val delta = (totalDx / size.width) * state.durationSec.coerceAtLeast(0.0) * 0.75
+                                        val delta = (totalDx / size.width) * state.durationSec.coerceAtLeast(0.0) * 0.75 *
+                                            FluxSettings.current().seekSensitivity.toDouble()
                                         seekPreview = (state.timePosSec + delta).coerceIn(0.0, state.durationSec)
                                     }
                                     2 -> {
                                         val b = (startBrightness - totalDy / size.height).coerceIn(0.02f, 1f)
                                         val lp = activity.window.attributes; lp.screenBrightness = b
                                         activity.window.attributes = lp
-                                        pillText = "☀ Brightness"; pillFraction = b
+                                        brightnessManual = true
+                                        meter = MeterState(isVolume = false, percent = (b * 100).toInt(), fraction = b, boost = false)
                                     }
                                     3 -> {
-                                        val v = (startVolume - (totalDy / size.height) * 150).toInt().coerceIn(0, 300)
-                                        engine.setVolume(v)
-                                        pillText = "🔊 Volume"; pillFraction = v / 300f
+                                        val boostOn = FluxSettings.current().volumeBoost
+                                        val cap = if (boostOn) 200f else 100f
+                                        val pct = (startVolumePercent - (totalDy / size.height) * 200f).coerceIn(0f, cap)
+                                        VolumeSplit.apply(context, engine, pct, boostOn)
+                                        meter = MeterState(isVolume = true, percent = pct.toInt(), fraction = pct / cap, boost = pct > 100f)
                                     }
                                 }
                             },
@@ -393,7 +419,7 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                     }
                     .pointerInput(locked) {
                         if (locked) return@pointerInput
-                        var zoom = 0.0; var subScale = 1.0
+                        var subScale = 1.0
                         detectTransformGestures { centroid, pan, gestureZoom, _ ->
                             if (gestureZoom != 1f) {
                                 if (centroid.y > size.height * 0.66f) {
@@ -401,35 +427,59 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                                     engine.setSubScale(subScale)
                                     pillText = "Subtitle size ${(subScale * 100).toInt()}%"
                                 } else {
-                                    zoom = (zoom + kotlin.math.log2(gestureZoom.toDouble())).coerceIn(0.0, 2.0)
-                                    engine.setVideoZoom(zoom)
-                                    pillText = "Zoom ${(Math.pow(2.0, zoom) * 100).toInt()}%"
+                                    zoomLog2 = (zoomLog2 + kotlin.math.log2(gestureZoom.toDouble())).coerceIn(-2.0, 2.0)
+                                    engine.setVideoZoom(zoomLog2)
+                                    pillText = "Zoom ${(Math.pow(2.0, zoomLog2) * 100).toInt()}%"
                                 }
                             }
-                            if (pan.x != 0f || pan.y != 0f) {
-                                engine.setVideoPan((pan.x / size.width).toDouble() * 0.1, (pan.y / size.height).toDouble() * 0.1)
+                            if ((pan.x != 0f || pan.y != 0f) && zoomLog2 > 0.01) {
+                                panX = (panX + pan.x / size.width).coerceIn(-1.0, 1.0)
+                                panY = (panY + pan.y / size.height).coerceIn(-1.0, 1.0)
+                                engine.setVideoPan(panX, panY)
                             }
                         }
                     }
             )
 
-            // MX gesture pill (top-center, with level bar for brightness/volume)
+            // MX gesture pill (short text hints)
             pillText?.let { text ->
-                Column(
+                Box(
                     Modifier.align(Alignment.TopCenter).padding(top = 70.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Text(text, color = Color.White, style = MaterialTheme.typography.titleSmall)
-                    pillFraction?.let { f ->
-                        LinearProgressIndicator(progress = { f }, color = MxBlue,
-                            modifier = Modifier.width(140.dp).padding(top = 5.dp))
-                    }
                 }
             }
-            seekPreview?.let {
-                Text("${fmt(state.timePosSec)}  →  ${fmt(it)}", color = Color.White, style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.align(Alignment.Center).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 18.dp, vertical = 8.dp))
+            // MX vertical edge meters for brightness (left) / volume (right)
+            meter?.let { m ->
+                PlayerEdgeMeter(
+                    icon = if (m.isVolume) Icons.Filled.VolumeUp else Icons.Filled.BrightnessHigh,
+                    percent = m.percent, fraction = m.fraction, boost = m.boost,
+                    modifier = Modifier.align(if (m.isVolume) Alignment.CenterEnd else Alignment.CenterStart).padding(16.dp)
+                )
+            }
+            // MX double-tap ripples with stacked seconds
+            if (rippleTick > 0) {
+                DoubleTapRipple(
+                    side = rippleSide, totalSeconds = rippleTotal, tick = rippleTick,
+                    modifier = Modifier.align(if (rippleSide < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 26.dp)
+                )
+            }
+            // Frame-accurate scrub HUD: target [+delta] + chapter title
+            seekPreview?.let { target ->
+                val chapterTitle = state.chapters.lastOrNull { it.timeSec <= target }?.title
+                SeekHud(
+                    targetSec = target, deltaSec = target - state.timePosSec, chapterTitle = chapterTitle,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+            // Quick zoom reset while zoomed in
+            if (zoomLog2 > 0.01 && !locked) {
+                TextButton(
+                    onClick = { zoomLog2 = 0.0; panX = 0.0; panY = 0.0; engine.setVideoZoom(0.0); engine.setVideoPan(0.0, 0.0) },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 120.dp)
+                        .background(Color(0xCC000000), RoundedCornerShape(16.dp))
+                ) { Text("Reset Zoom", color = Color.White) }
             }
             if (boosting) {
                 Text("2.0x »", color = MxBlueLight, style = MaterialTheme.typography.titleMedium,
@@ -447,69 +497,103 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp).background(Color(0x80000000)).padding(6.dp))
             }
 
-            if (locked) {
-                // MX lock: small padlock bottom-left
+            if (locked && lockMode == "kids") {
+                KidsLockOverlay(
+                    effectsEnabled = FluxSettings.current().kidsTouchEffects,
+                    onUnlock = { locked = false }
+                )
+            } else if (locked) {
+                // Standard lock: small padlock bottom-left
                 IconButton(
                     onClick = { locked = false },
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 96.dp)
                         .background(Color(0x66000000), CircleShape)
                 ) { Icon(Icons.Filled.Lock, "Unlock", tint = Color.White) }
             } else if (controlsVisible) {
-                // ===== MX top bar =====
-                Row(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xB3000000)).padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White) }
-                    Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (clockText.isNotEmpty()) Text(clockText, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
-                    if (batteryPct in 0..100) Text(" 🔋$batteryPct%", color = Color(0xFFBDBDBD), style = MaterialTheme.typography.bodySmall)
-                    // Decoder badge (MX HW+/HW/SW selector)
-                    TextButton(onClick = { cycleDecoder() }) {
-                        Text(
-                            when (hwdecMode) { "mediacodec-copy" -> "HW+"; "mediacodec" -> "HW"; "no" -> "SW"; else -> "Auto" },
-                            color = MxBlueLight, style = MaterialTheme.typography.titleSmall
+                PlayerTopBar(
+                    title = title, clockText = clockText, batteryPct = batteryPct,
+                    decoderLabel = PlayerController.hwdecLabel(hwdecShown),
+                    onBack = onBack,
+                    onDecoder = { cycleDecoder() },
+                    onAudio = { sheet = Sheet.TRACKS },
+                    onSubtitles = { sheet = Sheet.TRACKS },
+                    onMenu = { sheet = Sheet.MENU }
+                )
+                Column(Modifier.align(Alignment.BottomCenter)) {
+                    if (quickOpen) {
+                        PlayerQuickToolsStrip(
+                            loopLabel = when (repeatMode) {
+                                PlayerController.RepeatMode.OFF -> "Off"
+                                PlayerController.RepeatMode.ALL -> "All"
+                                PlayerController.RepeatMode.ONE -> "One"
+                                PlayerController.RepeatMode.SHUFFLE -> "Shuffle"
+                            },
+                            nightOn = nightMode,
+                            muted = muted,
+                            rotateLabel = listOf("Rotate: Auto", "Landscape", "Portrait", "Reverse")[rotateMode],
+                            hasChapters = state.chapters.isNotEmpty(),
+                            onBackgroundPlay = { onBack() },
+                            onPip = onEnterPip,
+                            onEqualizer = { sheet = Sheet.AUDIO },
+                            onSpeed = { sheet = Sheet.SPEED },
+                            onSleep = {
+                                sleepMin = when (sleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; 60 -> 90; else -> 0 }
+                                pillText = if (sleepMin == 0) "Sleep timer off" else "Sleep in $sleepMin min"
+                            },
+                            onAbRepeat = { sheet = Sheet.TRIM },
+                            onLoop = {
+                                repeatMode = when (repeatMode) {
+                                    PlayerController.RepeatMode.OFF -> PlayerController.RepeatMode.ALL
+                                    PlayerController.RepeatMode.ALL -> PlayerController.RepeatMode.ONE
+                                    PlayerController.RepeatMode.ONE -> PlayerController.RepeatMode.SHUFFLE
+                                    PlayerController.RepeatMode.SHUFFLE -> PlayerController.RepeatMode.OFF
+                                }
+                                PlayerController.repeatMode = repeatMode
+                                pillText = "Loop: $repeatMode"
+                            },
+                            onNight = { nightMode = !nightMode; applyDsp() },
+                            onMute = { muted = !muted; engine.setMuted(muted) },
+                            onScreenshot = {
+                                val dir = File(context.getExternalFilesDir(null), "FluxShots").apply { mkdirs() }
+                                val path = File(dir, "shot_${System.currentTimeMillis()}.png").absolutePath
+                                engine.screenshotToFile(path, true)
+                                Toast.makeText(context, "Frame saved: $path", Toast.LENGTH_SHORT).show()
+                            },
+                            onRotate = {
+                                rotateMode = (rotateMode + 1) % 4
+                                activity.requestedOrientation = when (rotateMode) {
+                                    1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    2 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    3 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                }
+                                pillText = listOf("Rotation: Auto", "Landscape", "Portrait", "Reverse landscape")[rotateMode]
+                            },
+                            onChapters = { sheet = Sheet.CHAPTERS }
                         )
                     }
-                    IconButton(onClick = onEnterPip) { Icon(Icons.Filled.PictureInPictureAlt, "PiP", tint = Color.White) }
-                }
-                // ===== MX bottom bar: seek row + buttons row =====
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(fmt(state.timePosSec), color = Color.White, style = MaterialTheme.typography.bodySmall)
-                        MxSeekBar(
-                            positionSec = state.timePosSec, durationSec = state.durationSec,
-                            bufferedSec = state.bufferedSec,
-                            onSeek = { engine.seekAbsolute(it) },
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
-                        )
-                        Text(
-                            if (showRemaining) "−" + fmt(state.durationSec - state.timePosSec) else fmt(state.durationSec),
-                            color = Color.White, style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.clickable { showRemaining = !showRemaining }
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { locked = true; controlsVisible = false }) { Icon(Icons.Filled.LockOpen, "Lock", tint = Color.White) }
-                        IconButton(onClick = { PlayerController.playPrevious() }) { Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White) }
-                        IconButton(onClick = { engine.togglePause() }) {
-                            Icon(if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Play/Pause", tint = Color.White)
-                        }
-                        IconButton(onClick = { PlayerController.playNext(manual = true) }) { Icon(Icons.Filled.SkipNext, "Next", tint = Color.White) }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { sheet = Sheet.TRACKS }) { Icon(Icons.Filled.Subtitles, "Subtitles", tint = Color.White) }
-                        IconButton(onClick = { sheet = Sheet.TRACKS }) { Icon(Icons.Filled.Audiotrack, "Audio", tint = Color.White) }
-                        IconButton(onClick = { sheet = Sheet.QUEUE }) { Icon(Icons.Filled.PlaylistPlay, "Playlist", tint = Color.White) }
-                        IconButton(onClick = { cycleAspect() }) { Icon(Icons.Filled.AspectRatio, "Aspect", tint = Color.White) }
-                        IconButton(onClick = {
+                    PlayerBottomBar(
+                        timePosSec = state.timePosSec, durationSec = state.durationSec,
+                        bufferedSec = state.bufferedSec, chapters = state.chapters,
+                        paused = state.paused, showRemaining = showRemaining,
+                        onSeek = { engine.seekAbsolute(it) },
+                        onToggleRemaining = {
+                            showRemaining = !showRemaining
+                            FluxSettings.setShowRemainingTime(showRemaining)
+                        },
+                        onLock = { locked = true; controlsVisible = false },
+                        onLockLongPress = { showLockChooser = true },
+                        onPrev = { PlayerController.playPrevious() },
+                        onPlayPause = { engine.togglePause() },
+                        onNext = { PlayerController.playNext(manual = true) },
+                        onAspect = { cycleAspect() },
+                        onRotate = {
                             activity.requestedOrientation =
                                 if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
                                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        }) { Icon(Icons.Filled.ScreenRotation, "Rotate", tint = Color.White) }
-                        IconButton(onClick = { sheet = Sheet.MENU }) { Icon(Icons.Filled.MoreVert, "Menu", tint = Color.White) }
-                    }
+                        },
+                        onToggleQuickTools = { quickOpen = !quickOpen }
+                    )
                 }
             }
 
@@ -549,6 +633,27 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
             text = { Text("You left this video at ${fmt(posMs / 1000.0)}. Resume from there, or start over?") },
             confirmButton = { TextButton(onClick = { engine.seekAbsolute(posMs / 1000.0); resumePrompt = null }) { Text("Resume") } },
             dismissButton = { TextButton(onClick = { resumePrompt = null }) { Text("Start over") } }
+        )
+    }
+
+    if (showLockChooser) {
+        AlertDialog(
+            onDismissRequest = { showLockChooser = false },
+            title = { Text("Lock type") },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        lockMode = "standard"; FluxSettings.setLockMode("standard")
+                        locked = true; controlsVisible = false; showLockChooser = false
+                    }) { Text("Standard Lock — unlock with the padlock button") }
+                    TextButton(onClick = {
+                        lockMode = "kids"; FluxSettings.setLockMode("kids")
+                        locked = true; controlsVisible = false; showLockChooser = false
+                    }) { Text("Kids Lock — unlock by tapping the 4 corners in order") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showLockChooser = false }) { Text("Cancel") } }
         )
     }
 
@@ -670,6 +775,7 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
                         }
                     }
                 )
+                Sheet.CHAPTERS -> ChaptersSheet(state.chapters, state.timePosSec) { engine.seekAbsolute(it); sheet = Sheet.NONE }
                 Sheet.NONE -> {}
             }
         }

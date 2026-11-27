@@ -7,6 +7,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+data class Chapter(val timeSec: Double, val title: String)
+
 data class TrackInfo(
     val index: Int, val id: Int, val type: String,
     val title: String?, val lang: String?, val selected: Boolean, val external: Boolean
@@ -28,6 +30,7 @@ data class PlayerState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val currentSubText: String = "",
+    val chapters: List<Chapter> = emptyList(),
     val bufferedSec: Double = 0.0,
     val fileLoaded: Boolean = false
 )
@@ -55,7 +58,7 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
             mpv.setOptionString("tone-mapping", "bt.2446a")
             mpv.setOptionString("audio-pitch-correction", "yes")
             // Software volume boost headroom (gestures can push beyond 100%).
-            mpv.setOptionString("volume-max", "300")
+            mpv.setOptionString("volume-max", "200")
             mpv.setOptionString("cache", "yes")
             mpv.setOptionString("demuxer-max-bytes", "64MiB")
             // Keep subtitle rendering via libass with embedded fonts.
@@ -65,6 +68,17 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
             mpv.setOptionString("sub-auto", "fuzzy")
             mpv.init()
             return MpvEngine(mpv).also { it.startPolling() }
+        }
+    }
+
+    private fun readChapters(): List<Chapter> {
+        val count = mpv.getPropertyInt("chapter-list/count") ?: 0
+        if (count <= 0 || count > 500) return emptyList()
+        return (0 until count).map { i ->
+            Chapter(
+                timeSec = mpv.getPropertyDouble("chapter-list/$i/time") ?: 0.0,
+                title = mpv.getPropertyString("chapter-list/$i/title") ?: "Chapter ${i + 1}"
+            )
         }
     }
 
@@ -82,6 +96,7 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
                         videoWidth = mpv.getPropertyInt("video-params/w") ?: 0,
                         videoHeight = mpv.getPropertyInt("video-params/h") ?: 0,
                         currentSubText = mpv.getPropertyString("sub-text") ?: "",
+                        chapters = readChapters(),
                         bufferedSec = (mpv.getPropertyDouble("time-pos") ?: 0.0) + (mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0),
                         fileLoaded = (mpv.getPropertyString("path") != null)
                     )
@@ -101,7 +116,7 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun seekAbsolute(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "absolute", "exact"))
     fun seekRelative(seconds: Double) = mpv.command(arrayOf("seek", seconds.toString(), "relative", "exact"))
     fun setSpeed(speed: Double) = mpv.setPropertyDouble("speed", speed)
-    fun setVolume(volume: Int) = mpv.setPropertyInt("volume", volume.coerceIn(0, 300))
+    fun setVolume(volume: Int) = mpv.setPropertyInt("volume", volume.coerceIn(0, 200))
     fun setHwdec(mode: String) { setPropertyLater("hwdec", mode) }
     private fun setPropertyLater(name: String, value: String) = mpv.setPropertyString(name, value)
 
@@ -166,6 +181,11 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun setSubFontSize(size: Int) = mpv.setPropertyInt("sub-font-size", size)
     fun setSubCodepage(cp: String) = mpv.setPropertyString("sub-codepage", cp)
     fun setAudioOnly(on: Boolean) = mpv.setPropertyString("vid", if (on) "no" else "auto")
+    /** Live decoder switch: mpv reinitializes the VO in place, keeping time-pos. */
+    fun setHwdecLive(mode: String) = mpv.setPropertyString("hwdec", mode)
+    fun setMuted(on: Boolean) = mpv.setPropertyString("mute", if (on) "yes" else "no")
+    fun setKeepAspect(on: Boolean) = mpv.setPropertyString("keepaspect", if (on) "yes" else "no")
+    fun setUnscaled(on: Boolean) = mpv.setPropertyString("video-unscaled", if (on) "yes" else "no")
     /** Per-stream HTTP configuration (network streams with custom UA / headers). */
     fun setUserAgent(ua: String) { if (ua.isNotBlank()) mpv.setPropertyString("user-agent", ua) }
     fun setHttpHeaders(headers: List<String>) {

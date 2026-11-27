@@ -33,6 +33,34 @@ object PlayerController {
     var currentSource: String = ""
         private set
 
+    /** Current mpv hwdec value + decoder auto-fallback bookkeeping. */
+    var currentHwdec: String = "mediacodec-copy"
+        private set
+    private var loadStartedAt: Long = 0
+    private var fallbackSteps: Int = 0
+    /** Set by the player UI to surface decoder fallback events. */
+    var onDecoderEvent: ((String) -> Unit)? = null
+
+    fun decoderToHwdec(mode: String): String = when (mode) {
+        "hw" -> "mediacodec"
+        "sw" -> "no"
+        else -> "mediacodec-copy"
+    }
+
+    fun hwdecLabel(hwdec: String): String = when (hwdec) {
+        "mediacodec" -> "HW"
+        "no" -> "SW"
+        else -> "HW+"
+    }
+
+    /** Live decoder switch from the player pill: mpv re-inits the VO, position is kept. */
+    fun switchDecoder(mode: String) {
+        currentHwdec = decoderToHwdec(mode)
+        fallbackSteps = 0
+        engine?.setHwdecLive(currentHwdec)
+        onDecoderEvent?.invoke("${hwdecLabel(currentHwdec)} Decoder")
+    }
+
     fun init(context: Context) {
         if (appContext == null) appContext = context.applicationContext
     }
@@ -46,6 +74,11 @@ object PlayerController {
     fun engine(): MpvEngine = ensureEngine()
 
     /** source: file path, http(s) URL, or content:// URI (resolved to a playable path first). */
+    private fun isAudioOnlySource(source: String): Boolean {
+        val lower = source.lowercase()
+        return listOf(".mp3", ".m4a", ".aac", ".flac", ".opus", ".ogg", ".wav").any { lower.contains(it) }
+    }
+
     fun play(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0,
              userAgent: String? = null, httpHeaders: List<String> = emptyList()) {
         init(context)
@@ -53,6 +86,11 @@ object PlayerController {
         currentTitle = title
         currentKey = mediaKey
         val eng = ensureEngine()
+        // Apply the persisted default decoder before load.
+        currentHwdec = decoderToHwdec(io.github.tahamerab.fluxplayer.settings.FluxSettings.current().decoderMode)
+        eng.setHwdecLive(currentHwdec)
+        loadStartedAt = System.currentTimeMillis()
+        fallbackSteps = 0
         // Apply per-stream HTTP config BEFORE loadfile so the request uses it.
         if (currentSource.startsWith("http")) {
             userAgent?.let { eng.setUserAgent(it) }
@@ -145,6 +183,24 @@ object PlayerController {
                     when {
                         repeatMode == RepeatMode.ONE -> eng.seekAbsolute(0.0)
                         queue.isNotEmpty() -> playNext()
+                    }
+                }
+                // Decoder auto-fallback: a video file that loads but never produces
+                // video frames (0 dimensions, position stuck) steps HW+ -> HW -> SW.
+                if (st.fileLoaded && st.durationSec > 0 && st.videoWidth == 0 && st.videoHeight == 0 &&
+                    st.timePosSec < 1.0 && fallbackSteps < 2 &&
+                    System.currentTimeMillis() - loadStartedAt > 6_000 &&
+                    !isAudioOnlySource(currentSource)
+                ) {
+                    val order = listOf("mediacodec-copy", "mediacodec", "no")
+                    val idx = order.indexOf(currentHwdec)
+                    if (idx in 0 until order.lastIndex) {
+                        currentHwdec = order[idx + 1]
+                        fallbackSteps++
+                        loadStartedAt = System.currentTimeMillis()
+                        eng.setHwdecLive(currentHwdec)
+                        eng.loadFile(currentSource)
+                        onDecoderEvent?.invoke("Decoder issue — switched to ${hwdecLabel(currentHwdec)}")
                     }
                 }
                 if (st.fileLoaded && st.durationSec > 0) {
