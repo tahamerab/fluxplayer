@@ -1,14 +1,19 @@
 package io.github.tahamerab.fluxplayer.data
 
+import android.content.ContentValues
 import android.content.Context
-import androidx.room.*
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 @Serializable
-@Entity(tableName = "watch_history")
 data class WatchEntry(
-    @PrimaryKey val mediaKey: String,
+    val mediaKey: String,
     val title: String,
     val sourceUri: String,
     val positionMs: Long,
@@ -18,9 +23,8 @@ data class WatchEntry(
 )
 
 @Serializable
-@Entity(tableName = "bookmarks")
 data class Bookmark(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val id: Long = 0,
     val mediaKey: String,
     val title: String,
     val timeMs: Long,
@@ -28,52 +32,123 @@ data class Bookmark(
     val createdAt: Long
 )
 
-@Dao
-interface FluxDao {
-    @Query("SELECT * FROM watch_history ORDER BY lastPlayedAt DESC")
-    fun historyFlow(): Flow<List<WatchEntry>>
+/**
+ * Hand-rolled SQLite persistence (watch history + bookmarks).
+ * Deliberately avoids annotation-processing codegen: AGP 9's built-in Kotlin
+ * is incompatible with KSP, and this schema is small enough to own directly.
+ * The public API mirrors a DAO so callers stay unchanged.
+ */
+class FluxDao internal constructor(private val db: SQLiteDatabase) {
+    private val historyFlowState = MutableStateFlow<List<WatchEntry>>(emptyList())
+    private val bookmarksFlowState = MutableStateFlow<List<Bookmark>>(emptyList())
 
-    @Query("SELECT * FROM watch_history WHERE mediaKey = :key")
-    suspend fun historyFor(key: String): WatchEntry?
+    init { refresh() }
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertHistory(entry: WatchEntry)
+    private fun refresh() {
+        historyFlowState.value = readHistory()
+        bookmarksFlowState.value = readBookmarks()
+    }
 
-    @Query("DELETE FROM watch_history WHERE mediaKey = :key")
-    suspend fun deleteHistory(key: String)
+    private fun readHistory(): List<WatchEntry> {
+        val out = mutableListOf<WatchEntry>()
+        db.query("watch_history", null, null, null, null, null, "lastPlayedAt DESC").use { c ->
+            while (c.moveToNext()) {
+                out += WatchEntry(
+                    mediaKey = c.getString(0), title = c.getString(1), sourceUri = c.getString(2),
+                    positionMs = c.getLong(3), durationMs = c.getLong(4), lastPlayedAt = c.getLong(5),
+                    completed = c.getInt(6) == 1
+                )
+            }
+        }
+        return out
+    }
 
-    @Query("SELECT * FROM watch_history")
-    suspend fun allHistory(): List<WatchEntry>
+    private fun readBookmarks(): List<Bookmark> {
+        val out = mutableListOf<Bookmark>()
+        db.query("bookmarks", null, null, null, null, null, "createdAt DESC").use { c ->
+            while (c.moveToNext()) {
+                out += Bookmark(
+                    id = c.getLong(0), mediaKey = c.getString(1), title = c.getString(2),
+                    timeMs = c.getLong(3), note = c.getString(4), createdAt = c.getLong(5)
+                )
+            }
+        }
+        return out
+    }
 
-    @Query("SELECT * FROM bookmarks WHERE mediaKey = :key ORDER BY timeMs ASC")
-    fun bookmarksFlow(key: String): Flow<List<Bookmark>>
+    fun historyFlow(): Flow<List<WatchEntry>> = historyFlowState
 
-    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
-    suspend fun allBookmarks(): List<Bookmark>
+    fun bookmarksFlow(key: String): Flow<List<Bookmark>> =
+        bookmarksFlowState.map { list -> list.filter { it.mediaKey == key }.sortedBy { it.timeMs } }
 
-    @Insert
-    suspend fun addBookmark(bookmark: Bookmark)
+    suspend fun historyFor(key: String): WatchEntry? = withContext(Dispatchers.IO) {
+        historyFlowState.value.firstOrNull { it.mediaKey == key }
+    }
 
-    @Query("DELETE FROM bookmarks WHERE id = :id")
-    suspend fun deleteBookmark(id: Long)
+    suspend fun upsertHistory(entry: WatchEntry) = withContext(Dispatchers.IO) {
+        val values = ContentValues().apply {
+            put("mediaKey", entry.mediaKey); put("title", entry.title); put("sourceUri", entry.sourceUri)
+            put("positionMs", entry.positionMs); put("durationMs", entry.durationMs)
+            put("lastPlayedAt", entry.lastPlayedAt); put("completed", if (entry.completed) 1 else 0)
+        }
+        db.insertWithOnConflict("watch_history", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        refresh()
+    }
 
-    @Query("DELETE FROM bookmarks")
-    suspend fun clearBookmarks()
+    suspend fun deleteHistory(key: String) = withContext(Dispatchers.IO) {
+        db.delete("watch_history", "mediaKey = ?", arrayOf(key)); refresh()
+    }
 
-    @Query("DELETE FROM watch_history")
-    suspend fun clearHistory()
+    suspend fun allHistory(): List<WatchEntry> = withContext(Dispatchers.IO) { readHistory() }
+    suspend fun allBookmarks(): List<Bookmark> = withContext(Dispatchers.IO) { readBookmarks() }
+
+    suspend fun addBookmark(bookmark: Bookmark) = withContext(Dispatchers.IO) {
+        val values = ContentValues().apply {
+            put("mediaKey", bookmark.mediaKey); put("title", bookmark.title)
+            put("timeMs", bookmark.timeMs); put("note", bookmark.note); put("createdAt", bookmark.createdAt)
+        }
+        db.insert("bookmarks", null, values)
+        refresh()
+    }
+
+    suspend fun deleteBookmark(id: Long) = withContext(Dispatchers.IO) {
+        db.delete("bookmarks", "id = ?", arrayOf(id.toString())); refresh()
+    }
+
+    suspend fun clearBookmarks() = withContext(Dispatchers.IO) { db.delete("bookmarks", null, null); refresh() }
+    suspend fun clearHistory() = withContext(Dispatchers.IO) { db.delete("watch_history", null, null); refresh() }
 }
 
-@Database(entities = [WatchEntry::class, Bookmark::class], version = 1, exportSchema = false)
-abstract class FluxDatabase : RoomDatabase() {
-    abstract fun dao(): FluxDao
+class FluxDatabase private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "flux.db", null, 1) {
+
+    private val daoInstance: FluxDao by lazy { FluxDao(writableDatabase) }
+    fun dao(): FluxDao = daoInstance
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE watch_history(
+                mediaKey TEXT PRIMARY KEY, title TEXT NOT NULL, sourceUri TEXT NOT NULL,
+                positionMs INTEGER NOT NULL, durationMs INTEGER NOT NULL,
+                lastPlayedAt INTEGER NOT NULL, completed INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE bookmarks(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, mediaKey TEXT NOT NULL, title TEXT NOT NULL,
+                timeMs INTEGER NOT NULL, note TEXT NOT NULL, createdAt INTEGER NOT NULL)"""
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS watch_history")
+        db.execSQL("DROP TABLE IF EXISTS bookmarks")
+        onCreate(db)
+    }
 
     companion object {
         @Volatile private var instance: FluxDatabase? = null
         fun get(context: Context): FluxDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, FluxDatabase::class.java, "flux.db")
-                .fallbackToDestructiveMigration(dropAllTables = true)
-                .build().also { instance = it }
+            instance ?: FluxDatabase(context).also { instance = it }
         }
     }
 }
