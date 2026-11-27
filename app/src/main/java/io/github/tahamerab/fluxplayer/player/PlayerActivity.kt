@@ -39,6 +39,7 @@ import io.github.tahamerab.fluxplayer.subs.SubtitleTools
 import io.github.tahamerab.fluxplayer.tools.TrimExporter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.abs
 
@@ -494,7 +495,8 @@ private fun TracksSheet(engine: MpvEngine, onLoadSub: () -> Unit, onLoadAudio: (
         Text("Audio delay: ${"%.1f".format(audioDelay)}s", style = MaterialTheme.typography.bodyMedium)
         Slider(value = audioDelay.toFloat(), onValueChange = { audioDelay = it.toDouble(); engine.setAudioDelay(it.toDouble()) }, valueRange = -5f..5f)
         Text("Subtitle size", style = MaterialTheme.typography.bodyMedium)
-        Slider(value = 1f, onValueChange = { engine.setSubScale(it.toDouble()) }, valueRange = 0.5f..2.5f)
+        var subScale by remember { mutableStateOf(1f) }
+        Slider(value = subScale, onValueChange = { subScale = it; engine.setSubScale(it.toDouble()) }, valueRange = 0.5f..2.5f)
         Spacer(Modifier.height(12.dp))
     }
 }
