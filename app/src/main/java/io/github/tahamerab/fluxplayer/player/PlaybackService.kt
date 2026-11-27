@@ -74,10 +74,10 @@ class PlaybackService : Service() {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 preDuckVolume = engine.volumeLevel()
                 ducked = true
-                engine.setVolume(preDuckVolume * 0.3)
+                engine.setVolume((preDuckVolume * 0.3).toInt())
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                if (ducked) { engine.setVolume(preDuckVolume); ducked = false }
+                if (ducked) { engine.setVolume(preDuckVolume.toInt()); ducked = false }
                 if (resumeOnGain) { resumeOnGain = false; PlayerController.mediaPlay() }
             }
         }
@@ -141,7 +141,7 @@ class PlaybackService : Service() {
                     )
                     .setState(
                         if (st.paused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING,
-                        (st.positionSec * 1000).toLong(),
+                        (st.timePosSec * 1000).toLong(),
                         st.speed.toFloat()
                     )
                     .build()
