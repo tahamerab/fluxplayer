@@ -43,6 +43,15 @@ import io.github.tahamerab.fluxplayer.data.MediaItem
 import io.github.tahamerab.fluxplayer.player.PlayerActivity
 import io.github.tahamerab.fluxplayer.player.PlayerController
 import io.github.tahamerab.fluxplayer.settings.FluxSettings
+import io.github.tahamerab.fluxplayer.data.StreamEntry
+import io.github.tahamerab.fluxplayer.data.WatchEntry
+import io.github.tahamerab.fluxplayer.ui.library.MediaInfoDialog
+import io.github.tahamerab.fluxplayer.ui.library.StreamDialog
+import io.github.tahamerab.fluxplayer.ui.library.encodeHeaders
+import io.github.tahamerab.fluxplayer.ui.theme.FluxTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.activity.result.IntentSenderRequest
+import android.provider.MediaStore
 import io.github.tahamerab.fluxplayer.tools.AudioExtractor
 import java.io.File
 import io.github.tahamerab.fluxplayer.vault.VaultItem
@@ -60,14 +69,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val settings by FluxSettings.state.collectAsState()
-            val accentColor = Color(settings.accent)
-            val scheme = if (settings.lightTheme) {
-                lightColorScheme(primary = accentColor, background = Color(0xFFF7F5FA), surface = Color.White)
-            } else {
-                darkColorScheme(background = Color.Black, surface = Color(0xFF0A0A0A), primary = accentColor,
-                    onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2))
-            }
-            MaterialTheme(colorScheme = scheme) {
+            MaterialTheme(colorScheme = FluxTheme.colorScheme(settings)) {
                 FluxRoot()
             }
         }
@@ -113,6 +115,7 @@ private fun fmtSize(bytes: Long): String = when {
     else -> "%.0f KB".format(bytes / 1e3)
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryScreen() {
     val context = LocalContext.current
@@ -128,10 +131,20 @@ private fun LibraryScreen() {
     var loading by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var bucket by remember { mutableStateOf<String?>(null) }
-    var grid by remember { mutableStateOf(true) }
+    val settings by FluxSettings.state.collectAsState()
+    val libScope = rememberCoroutineScope()
+    var grid by remember { mutableStateOf(FluxSettings.current().layoutGrid) }
     var showUrl by remember { mutableStateOf(false) }
-    var sortBy by remember { mutableStateOf("date") }
-    var showAllVideos by remember { mutableStateOf(false) }
+    var sortBy by remember { mutableStateOf(FluxSettings.current().sortField) }
+    var sortAsc by remember { mutableStateOf(FluxSettings.current().sortAscending) }
+    var viewMode by remember { mutableStateOf(FluxSettings.current().homeView) }
+    var showAllVideos by remember { mutableStateOf(FluxSettings.current().homeView == "all") }
+    var treePath by remember { mutableStateOf<String?>(null) }
+    var reloadTick by remember { mutableStateOf(0) }
+    val selectedIds = remember { mutableStateListOf<Long>() }
+    var excludeFolder by remember { mutableStateOf<String?>(null) }
+    var batchRename by remember { mutableStateOf(false) }
+    var showSelectionMenu by remember { mutableStateOf(false) }
     var showSort by remember { mutableStateOf(false) }
     var menuItem by remember { mutableStateOf<MediaItem?>(null) }
     var propsItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -139,7 +152,7 @@ private fun LibraryScreen() {
     val history by dao.historyFlow().collectAsState(initial = emptyList())
     val historyByKey = remember(history) { history.associateBy { it.mediaKey } }
 
-    LaunchedEffect(granted) {
+    LaunchedEffect(granted, reloadTick) {
         if (granted) { loading = true; items = LibraryRepository.loadVideos(context); loading = false }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -148,14 +161,68 @@ private fun LibraryScreen() {
         }
     }
 
+    val selectedItems: List<MediaItem> get() = items.filter { it.id in selectedIds }
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        reloadTick++; selectedIds.clear()
+    }
+    fun deleteSelected() {
+        val uris = selectedItems.map { it.uri }
+        if (uris.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Scoped Storage: system delete confirmation for batch deletes.
+            val pending = MediaStore.createDeleteRequest(context.contentResolver, uris)
+            deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        } else {
+            libScope.launch {
+                var deleted = 0
+                uris.forEach { deleted += runCatching { context.contentResolver.delete(it, null, null) }.getOrDefault(0) }
+                Toast.makeText(context, "Deleted $deleted of ${uris.size} videos", Toast.LENGTH_LONG).show()
+                selectedIds.clear(); reloadTick++
+            }
+        }
+    }
+    fun toggleSelect(item: MediaItem) {
+        if (item.id in selectedIds) selectedIds.remove(item.id) else selectedIds.add(item.id)
+    }
 
+
+    PullToRefreshBox(isRefreshing = loading, onRefresh = { reloadTick++ }, modifier = Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("FluxPlayer", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
             IconButton(onClick = { showSort = true }) { Icon(Icons.Filled.Sort, "Sort") }
             IconButton(onClick = { filePicker.launch(arrayOf("video/*", "audio/*")) }) { Icon(Icons.Filled.FolderOpen, "Open file") }
             IconButton(onClick = { showUrl = true }) { Icon(Icons.Filled.Link, "Open URL") }
-            IconButton(onClick = { grid = !grid }) { Icon(if (grid) Icons.Filled.ViewList else Icons.Filled.GridView, "Layout") }
+            IconButton(onClick = { grid = !grid; FluxSettings.setLayoutGrid(grid) }) { Icon(if (grid) Icons.Filled.ViewList else Icons.Filled.GridView, "Layout") }
+        }
+        if (selectedIds.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF03A9F4), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { selectedIds.clear() }) { Icon(Icons.Filled.Close, "Clear selection", tint = Color.White) }
+                Text("${selectedIds.size} selected", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = {
+                    val sel = selectedItems
+                    if (sel.isNotEmpty()) {
+                        PlayerController.setQueue(sel.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }, 0)
+                        context.startActivity(PlayerActivity.intent(context, sel.first().uri.toString(), sel.first().title, sel.first().mediaKey, 0))
+                        selectedIds.clear()
+                    }
+                }) { Icon(Icons.Filled.PlayArrow, "Play selection", tint = Color.White) }
+                IconButton(onClick = {
+                    val uris = ArrayList(selectedItems.map { it.uri })
+                    if (uris.isNotEmpty()) {
+                        val share = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                            type = "video/*"; putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(share, "Share videos"))
+                    }
+                }) { Icon(Icons.Filled.Share, "Share selection", tint = Color.White) }
+                IconButton(onClick = { deleteSelected() }) { Icon(Icons.Filled.Delete, "Delete selection", tint = Color.White) }
+                IconButton(onClick = { showSelectionMenu = true }) { Icon(Icons.Filled.MoreVert, "More actions", tint = Color.White) }
+            }
         }
         if (!granted) {
             Spacer(Modifier.height(24.dp))
@@ -172,7 +239,26 @@ private fun LibraryScreen() {
             leadingIcon = { Icon(Icons.Filled.Search, "Search") },
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
         )
-        val buckets = remember(items) { items.map { it.bucket }.distinct().sorted() }
+        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+            listOf("folders" to "Folders", "all" to "All videos", "tree" to "Tree").forEach { (mode, label) ->
+                FilterChip(
+                    selected = viewMode == mode,
+                    onClick = {
+                        viewMode = mode; FluxSettings.setHomeView(mode)
+                        bucket = null; treePath = null; showAllVideos = mode == "all"
+                    },
+                    label = { Text(label) }
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        val visibleItems = remember(items, settings.excludedFolders, settings.scanRoots) {
+            items.filter { item ->
+                item.bucket !in settings.excludedFolders &&
+                    (settings.scanRoots.isEmpty() || (item.path != null && settings.scanRoots.any { root -> item.path.startsWith(root) }))
+            }
+        }
+        val buckets = remember(visibleItems) { visibleItems.map { it.bucket }.distinct().sorted() }
         // Resume banner
         val resume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
         if (resume != null) {
@@ -202,15 +288,18 @@ private fun LibraryScreen() {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Column
         }
-        val filtered = items.filter {
+        val filtered = visibleItems.filter {
             (bucket == null || it.bucket == bucket) && (query.isBlank() || it.title.contains(query, ignoreCase = true))
         }.let { list ->
-            when (sortBy) {
+            val sorted = when (sortBy) {
                 "name" -> list.sortedBy { it.title.lowercase() }
-                "size" -> list.sortedByDescending { it.sizeBytes }
-                "duration" -> list.sortedByDescending { it.durationMs }
-                else -> list
+                "size" -> list.sortedBy { it.sizeBytes }
+                "duration" -> list.sortedBy { it.durationMs }
+                "path" -> list.sortedBy { (it.path ?: it.title).lowercase() }
+                "watched" -> list.sortedBy { historyByKey[it.mediaKey]?.lastPlayedAt ?: 0L }
+                else -> list.sortedBy { it.dateAddedSec }
             }
+            if (sortAsc) sorted else sorted.reversed()
         }
 
         fun playItem(item: MediaItem) {
@@ -220,7 +309,57 @@ private fun LibraryScreen() {
                 historyByKey[item.mediaKey]?.takeIf { !it.completed }?.positionMs ?: 0 else 0
             context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, start))
         }
-        if (bucket == null && !showAllVideos && query.isBlank()) {
+        if (viewMode == "tree" && bucket == null && !showAllVideos && query.isBlank()) {
+            // Directory tree view: navigate real folders level by level.
+            val allDirs = remember(visibleItems) {
+                visibleItems.mapNotNull { it.path?.substringBeforeLast('/') }.distinct()
+            }
+            val childDirs = remember(allDirs, treePath) {
+                val tp = treePath
+                allDirs.filter { d ->
+                    if (tp == null) true else d.startsWith("$tp/") && !d.removePrefix("$tp/").contains('/')
+                }.map { d -> if (tp == null) "/" + d.trim('/').split('/').first() else d }.distinct().sorted()
+            }
+            val hereFiles = remember(visibleItems, treePath) {
+                val tp = treePath ?: return@remember emptyList()
+                visibleItems.filter { it.path?.substringBeforeLast('/') == tp }
+            }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxSize()) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (treePath != null) {
+                            IconButton(onClick = {
+                                val parent = treePath!!.substringBeforeLast('/', "")
+                                treePath = parent.ifEmpty { null }
+                            }) { Icon(Icons.Filled.ArrowBack, "Up") }
+                        }
+                        Text(treePath ?: "Storage", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                items(childDirs) { dir ->
+                    val count = visibleItems.count { (it.path ?: "").startsWith(dir) }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { treePath = dir }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Folder, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(40.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(dir.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("$count videos · $dir", color = Color.Gray, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                items(hereFiles, key = { it.id }) { item ->
+                    MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
+                        selected = item.id in selectedIds,
+                        onClick = { if (selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
+                        onLongPress = { toggleSelect(item) })
+                }
+            }
+            return@Column
+        }
+        if (viewMode == "folders" && bucket == null && !showAllVideos && query.isBlank()) {
             // MX-style home: folders first, like MX Player
             LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxSize()) {
                 item {
@@ -232,15 +371,15 @@ private fun LibraryScreen() {
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text("All videos", style = MaterialTheme.typography.titleMedium)
-                            Text("${items.size} videos", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                            Text("${visibleItems.size} videos", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
                 items(buckets) { b ->
-                    val inB = items.filter { it.bucket == b }
+                    val inB = visibleItems.filter { it.bucket == b }
                     val hasNew = inB.any { System.currentTimeMillis() - it.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000 }
                     Row(
-                        Modifier.fillMaxWidth().clickable { bucket = b }.padding(vertical = 10.dp),
+                        Modifier.fillMaxWidth().combinedClickable(onClick = { bucket = b }, onLongClick = { excludeFolder = b }).padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Filled.Folder, null, tint = Color(0xFF03A9F4), modifier = Modifier.size(42.dp))
@@ -260,7 +399,7 @@ private fun LibraryScreen() {
         }
         if (bucket != null || showAllVideos) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { bucket = null; showAllVideos = false }) { Icon(Icons.Filled.ArrowBack, "Back to folders") }
+                IconButton(onClick = { bucket = null; showAllVideos = false; viewMode = "folders"; FluxSettings.setHomeView("folders") }) { Icon(Icons.Filled.ArrowBack, "Back to folders") }
                 Text(bucket ?: "All videos", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -272,40 +411,59 @@ private fun LibraryScreen() {
             LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { item ->
                     MediaCard(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
-                        onClick = { playItem(item) }, onLongPress = { menuItem = item })
+                        selected = item.id in selectedIds,
+                        onClick = { if (selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
+                        onLongPress = { toggleSelect(item) })
                 }
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { item ->
                     MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
-                        onClick = { playItem(item) }, onLongPress = { menuItem = item })
+                        selected = item.id in selectedIds,
+                        onClick = { if (selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
+                        onLongPress = { toggleSelect(item) })
                 }
             }
         }
     }
+        // Persistent Resume FAB — jump straight back into the last video.
+        val fabResume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
+        if (fabResume != null && selectedIds.isEmpty()) {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    val item = items.firstOrNull { it.mediaKey == fabResume.mediaKey }
+                    if (item != null) {
+                        PlayerController.setQueue(items.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }, items.indexOf(item).coerceAtLeast(0))
+                        context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, fabResume.positionMs))
+                    } else {
+                        context.startActivity(PlayerActivity.intent(context, fabResume.sourceUri, fabResume.title, fabResume.mediaKey, fabResume.positionMs))
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
+                containerColor = Color(0xFF03A9F4), contentColor = Color.White
+            ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Resume") }
+        }
+    }
 
     if (showUrl) {
-        var url by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showUrl = false },
-            title = { Text("Play network stream") },
-            text = {
-                Column {
-                    OutlinedTextField(value = url, onValueChange = { url = it }, placeholder = { Text("https://… / smb://… / http://…m3u8") }, singleLine = true)
-                    Text("Direct URLs, HLS and DASH streams play through libmpv. Network is used only when you start a stream.",
-                        style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        val streams by dao.streamsFlow().collectAsState(initial = emptyList())
+        StreamDialog(
+            history = streams,
+            defaultUserAgent = settings.defaultUserAgent,
+            onPlay = { url, title, ua, headers ->
+                libScope.launch {
+                    dao.upsertStream(StreamEntry(url, title, ua, encodeHeaders(headers), System.currentTimeMillis()))
                 }
+                if (ua.isNotBlank()) FluxSettings.setDefaultUserAgent(ua)
+                context.startActivity(
+                    PlayerActivity.intent(context, url, title.ifBlank { url }, "url-${url.hashCode()}", 0,
+                        ua.takeIf { it.isNotBlank() }, headers)
+                )
+                showUrl = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (url.isNotBlank()) {
-                        context.startActivity(PlayerActivity.intent(context, url.trim(), url.trim(), "url-${url.hashCode()}"))
-                        showUrl = false
-                    }
-                }) { Text("Play") }
-            },
-            dismissButton = { TextButton(onClick = { showUrl = false }) { Text("Cancel") } }
+            onDeleteHistory = { u -> libScope.launch { dao.deleteStream(u) } },
+            onDismiss = { showUrl = false }
         )
     }
 
@@ -315,10 +473,16 @@ private fun LibraryScreen() {
             title = { Text("Sort videos by") },
             text = {
                 Column {
-                    listOf("date" to "Date added (newest)", "name" to "Name", "size" to "Size", "duration" to "Duration").forEach { (key, label) ->
-                        TextButton(onClick = { sortBy = key; showSort = false }) {
+                    listOf(
+                        "date" to "Date added", "name" to "Name", "size" to "Size",
+                        "duration" to "Duration", "path" to "Path", "watched" to "Watch status"
+                    ).forEach { (key, label) ->
+                        TextButton(onClick = { sortBy = key; FluxSettings.setSort(key, sortAsc); showSort = false }) {
                             Text((if (sortBy == key) "✓ " else "") + label)
                         }
+                    }
+                    TextButton(onClick = { sortAsc = !sortAsc; FluxSettings.setSort(sortBy, sortAsc) }) {
+                        Text("Order: " + if (sortAsc) "Ascending ↑" else "Descending ↓")
                     }
                 }
             },
@@ -386,14 +550,7 @@ private fun LibraryScreen() {
     }
 
     propsItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { propsItem = null },
-            title = { Text("Properties") },
-            text = {
-                Text("Name: ${item.title}\nFolder: ${item.bucket}\nSize: ${fmtSize(item.sizeBytes)}\nDuration: ${fmtDur(item.durationMs)}\nResolution: ${item.width}×${item.height}\nPath: ${item.path ?: item.uri}")
-            },
-            confirmButton = { TextButton(onClick = { propsItem = null }) { Text("OK") } }
-        )
+        MediaInfoDialog(item) { propsItem = null }
     }
 
     renameItem?.let { item ->
@@ -419,11 +576,125 @@ private fun LibraryScreen() {
             dismissButton = { TextButton(onClick = { renameItem = null }) { Text("Cancel") } }
         )
     }
+
+    excludeFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { excludeFolder = null },
+            title = { Text("Exclude folder?") },
+            text = { Text("\"$folder\" will be hidden from the library. You can bring it back anytime in Settings → Library.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    FluxSettings.setExcludedFolders(settings.excludedFolders + folder)
+                    if (bucket == folder) bucket = null
+                    excludeFolder = null
+                }) { Text("Exclude") }
+            },
+            dismissButton = { TextButton(onClick = { excludeFolder = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showSelectionMenu) {
+        val sel = selectedItems
+        AlertDialog(
+            onDismissRequest = { showSelectionMenu = false },
+            title = { Text("${sel.size} selected") },
+            text = {
+                Column {
+                    TextButton(onClick = { batchRename = true; showSelectionMenu = false }) { Text("Rename…") }
+                    TextButton(onClick = {
+                        libScope.launch {
+                            val vault = VaultManager(context)
+                            if (!vault.isPinSet()) {
+                                Toast.makeText(context, "Create the vault PIN first (Vault tab)", Toast.LENGTH_LONG).show()
+                            } else {
+                                var ok = 0
+                                sel.forEach { if (vault.importUri(it.uri, it.title) != null) ok++ }
+                                Toast.makeText(context, "Copied $ok of ${sel.size} videos into the Private Vault", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        showSelectionMenu = false
+                    }) { Text("Move copies to Private Vault") }
+                    TextButton(onClick = {
+                        libScope.launch {
+                            val now = System.currentTimeMillis()
+                            sel.forEach {
+                                dao.upsertHistory(WatchEntry(it.mediaKey, it.title, it.uri.toString(), it.durationMs, it.durationMs, now, true))
+                            }
+                            Toast.makeText(context, "Marked ${sel.size} as watched", Toast.LENGTH_SHORT).show()
+                        }
+                        selectedIds.clear(); showSelectionMenu = false
+                    }) { Text("Mark as watched") }
+                    TextButton(onClick = {
+                        libScope.launch { sel.forEach { dao.deleteHistory(it.mediaKey) } }
+                        selectedIds.clear(); showSelectionMenu = false
+                    }) { Text("Mark as unwatched") }
+                    if (sel.size == 1) {
+                        TextButton(onClick = { propsItem = sel.first(); showSelectionMenu = false }) { Text("Properties / Media Info") }
+                        TextButton(onClick = {
+                            val item = sel.first()
+                            libScope.launch {
+                                val path = item.path?.takeIf { File(it).canRead() } ?: run {
+                                    val f = File(context.cacheDir, "extract_${item.id}")
+                                    context.contentResolver.openInputStream(item.uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                                    f.absolutePath
+                                }
+                                val uri = AudioExtractor.extract(context, path, item.title)
+                                Toast.makeText(context, if (uri != null) "Audio saved to Music/FluxPlayer" else "Audio extraction failed", Toast.LENGTH_LONG).show()
+                            }
+                            showSelectionMenu = false
+                        }) { Text("Extract audio") }
+                    }
+                    TextButton(onClick = { showSelectionMenu = false; deleteSelected() }) { Text("Delete", color = Color(0xFFEF5350)) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showSelectionMenu = false }) { Text("Close") } }
+        )
+    }
+
+    if (batchRename) {
+        var baseName by remember { mutableStateOf("") }
+        val sel = selectedItems
+        AlertDialog(
+            onDismissRequest = { batchRename = false },
+            title = { Text("Rename ${sel.size} video(s)") },
+            text = {
+                Column {
+                    OutlinedTextField(value = baseName, onValueChange = { baseName = it }, placeholder = { Text("New name") }, singleLine = true)
+                    if (sel.size > 1) Text("Files become: name 1.ext, name 2.ext, … (extensions kept)", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (baseName.isNotBlank()) {
+                        libScope.launch {
+                            var ok = 0
+                            sel.forEachIndexed { index, item ->
+                                val ext = item.title.substringAfterLast('.', "")
+                                val nn = (if (sel.size == 1) baseName else "$baseName ${index + 1}") + if (ext.isNotBlank()) ".$ext" else ""
+                                val done = runCatching {
+                                    val values = android.content.ContentValues().apply {
+                                        put(MediaStore.Video.Media.DISPLAY_NAME, nn)
+                                    }
+                                    context.contentResolver.update(item.uri, values, null, null) > 0
+                                }.getOrDefault(false)
+                                if (done) ok++
+                            }
+                            Toast.makeText(context, "Renamed $ok of ${sel.size} (some files may be protected by the system)", Toast.LENGTH_LONG).show()
+                            selectedIds.clear(); reloadTick++
+                        }
+                    }
+                    batchRename = false
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { batchRename = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
         Column {
             Box {
@@ -437,6 +708,15 @@ private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -
                     Text(fmtDur(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 1.dp))
                 }
+                if (System.currentTimeMillis() - item.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000) {
+                    Text("NEW", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xFF03A9F4), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                }
+                if (selected) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).background(Color(0xFF03A9F4), RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Check, "Selected", tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                }
             }
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
@@ -449,8 +729,8 @@ private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212)), modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
+private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    Card(colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF0D2C40) else Color(0xFF121212)), modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress)) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
                 modifier = Modifier.width(110.dp).aspectRatio(16f / 9f).background(Color(0xFF1E1E1E)))
@@ -631,6 +911,62 @@ private fun SettingsScreen() {
                 }
                 IconButton(onClick = { scope.launch { dao.deleteHistory(entry.mediaKey) } }) { Icon(Icons.Filled.Delete, "Remove") }
             }
+        }
+        Spacer(Modifier.height(22.dp))
+        Text("Library", style = MaterialTheme.typography.titleMedium)
+        Text("Home view", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf("folders" to "Folders", "all" to "All videos", "tree" to "Tree").forEach { (mode, label) ->
+                FilterChip(selected = settings.homeView == mode, onClick = { FluxSettings.setHomeView(mode) }, label = { Text(label) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Theme", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Row {
+            listOf("dark" to "Dark", "light" to "Light", "black" to "True black").forEach { (mode, label) ->
+                FilterChip(selected = settings.themeMode == mode, onClick = { FluxSettings.setThemeMode(mode) }, label = { Text(label) })
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Excluded folders", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        if (settings.excludedFolders.isEmpty()) {
+            Text("None — long-press a folder in the library to exclude it.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        } else {
+            settings.excludedFolders.sorted().forEach { folder ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(folder, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { FluxSettings.setExcludedFolders(settings.excludedFolders - folder) }) { Text("Show again") }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Custom scan roots", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Text("When set, only videos under these path prefixes appear in the library.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        settings.scanRoots.sorted().forEach { root ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(root, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = { FluxSettings.setScanRoots(settings.scanRoots - root) }) { Text("Remove") }
+            }
+        }
+        var rootInput by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = rootInput, onValueChange = { rootInput = it }, placeholder = { Text("/storage/emulated/0/Movies") },
+                singleLine = true, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                if (rootInput.isNotBlank()) { FluxSettings.setScanRoots(settings.scanRoots + rootInput.trim()); rootInput = "" }
+            }) { Text("Add") }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Default User-Agent for streams", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        var uaInput by remember(settings.defaultUserAgent) { mutableStateOf(settings.defaultUserAgent) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = uaInput, onValueChange = { uaInput = it }, placeholder = { Text("Mozilla/5.0 …") },
+                singleLine = true, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { FluxSettings.setDefaultUserAgent(uaInput.trim()) }) { Text("Save") }
         }
         Spacer(Modifier.height(22.dp))
         Text("Data", style = MaterialTheme.typography.titleMedium)

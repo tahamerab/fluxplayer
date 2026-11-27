@@ -46,12 +46,18 @@ object PlayerController {
     fun engine(): MpvEngine = ensureEngine()
 
     /** source: file path, http(s) URL, or content:// URI (resolved to a playable path first). */
-    fun play(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0) {
+    fun play(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0,
+             userAgent: String? = null, httpHeaders: List<String> = emptyList()) {
         init(context)
         currentSource = resolvePlayable(context, source)
         currentTitle = title
         currentKey = mediaKey
         val eng = ensureEngine()
+        // Apply per-stream HTTP config BEFORE loadfile so the request uses it.
+        if (currentSource.startsWith("http")) {
+            userAgent?.let { eng.setUserAgent(it) }
+            eng.setHttpHeaders(httpHeaders)
+        }
         eng.loadFile(currentSource)
         if (startMs > 1_000) {
             scope.launch { delay(600); runCatching { eng.seekAbsolute(startMs / 1000.0) } }

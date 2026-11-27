@@ -72,7 +72,9 @@ class PlayerActivity : ComponentActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "FluxPlayer"
         val mediaKey = intent.getStringExtra(EXTRA_KEY) ?: source
         val startMs = intent.getLongExtra(EXTRA_START_MS, 0)
-        PlayerController.play(this, source, title, mediaKey, startMs)
+        val ua = intent.getStringExtra(EXTRA_UA)?.takeIf { it.isNotBlank() }
+        val headers = intent.getStringExtra(EXTRA_HEADERS)?.lines()?.filter { it.isNotBlank() } ?: emptyList()
+        PlayerController.play(this, source, title, mediaKey, startMs, ua, headers)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = Color(0xFF101010), primary = MxBlue)) {
                 PlayerScreen(title = title, mediaKey = mediaKey, inPip = inPip.value,
@@ -108,13 +110,18 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_KEY = "extra_key"
         const val EXTRA_START_MS = "extra_start_ms"
+        const val EXTRA_UA = "extra_ua"
+        const val EXTRA_HEADERS = "extra_headers"
 
-        fun intent(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0): Intent =
+        fun intent(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0,
+                   userAgent: String? = null, headers: List<String> = emptyList()): Intent =
             Intent(context, PlayerActivity::class.java).apply {
                 putExtra(EXTRA_SOURCE, source)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_KEY, mediaKey)
                 putExtra(EXTRA_START_MS, startMs)
+                if (!userAgent.isNullOrBlank()) putExtra(EXTRA_UA, userAgent)
+                if (headers.isNotEmpty()) putExtra(EXTRA_HEADERS, headers.joinToString("\n"))
             }
     }
 }

@@ -23,6 +23,15 @@ data class WatchEntry(
 )
 
 @Serializable
+data class StreamEntry(
+    val url: String,
+    val title: String,
+    val userAgent: String,
+    val headersJson: String,
+    val lastPlayedAt: Long
+)
+
+@Serializable
 data class Bookmark(
     val id: Long = 0,
     val mediaKey: String,
@@ -41,12 +50,29 @@ data class Bookmark(
 class FluxDao internal constructor(private val db: SQLiteDatabase) {
     private val historyFlowState = MutableStateFlow<List<WatchEntry>>(emptyList())
     private val bookmarksFlowState = MutableStateFlow<List<Bookmark>>(emptyList())
+    private val streamsFlowState = MutableStateFlow<List<StreamEntry>>(emptyList())
 
     init { refresh() }
 
     private fun refresh() {
         historyFlowState.value = readHistory()
         bookmarksFlowState.value = readBookmarks()
+        streamsFlowState.value = readStreams()
+    }
+
+    private fun readStreams(): List<StreamEntry> {
+        val out = mutableListOf<StreamEntry>()
+        runCatching {
+            db.query("stream_history", null, null, null, null, null, "lastPlayedAt DESC").use { c ->
+                while (c.moveToNext()) {
+                    out += StreamEntry(
+                        url = c.getString(0), title = c.getString(1), userAgent = c.getString(2),
+                        headersJson = c.getString(3), lastPlayedAt = c.getLong(4)
+                    )
+                }
+            }
+        }
+        return out
     }
 
     private fun readHistory(): List<WatchEntry> {
@@ -117,32 +143,69 @@ class FluxDao internal constructor(private val db: SQLiteDatabase) {
 
     suspend fun clearBookmarks() = withContext(Dispatchers.IO) { db.delete("bookmarks", null, null); refresh() }
     suspend fun clearHistory() = withContext(Dispatchers.IO) { db.delete("watch_history", null, null); refresh() }
+
+    fun streamsFlow(): Flow<List<StreamEntry>> = streamsFlowState
+
+    suspend fun upsertStream(entry: StreamEntry) = withContext(Dispatchers.IO) {
+        val values = ContentValues().apply {
+            put("url", entry.url); put("title", entry.title); put("userAgent", entry.userAgent)
+            put("headersJson", entry.headersJson); put("lastPlayedAt", entry.lastPlayedAt)
+        }
+        db.insertWithOnConflict("stream_history", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        refresh()
+    }
+
+    suspend fun deleteStream(url: String) = withContext(Dispatchers.IO) {
+        db.delete("stream_history", "url = ?", arrayOf(url)); refresh()
+    }
+
+    suspend fun clearStreams() = withContext(Dispatchers.IO) { db.delete("stream_history", null, null); refresh() }
 }
 
 class FluxDatabase private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "flux.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "flux.db", null, 2) {
 
     private val daoInstance: FluxDao by lazy { FluxDao(writableDatabase) }
     fun dao(): FluxDao = daoInstance
 
-    override fun onCreate(db: SQLiteDatabase) {
+    override fun onCreate(db: SQLiteDatabase) = createAll(db)
+
+    /**
+     * NON-DESTRUCTIVE migrations only: every statement is CREATE TABLE IF NOT EXISTS
+     * (or a guarded ALTER for future versions). Existing watch_history and bookmarks
+     * rows are never dropped or rewritten. SQLiteOpenHelper wraps onUpgrade in a
+     * transaction, so a failed step rolls back cleanly.
+     */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            // v2 adds stream_history; existing tables untouched.
+            createAll(db)
+        }
+        // Future versions: add guarded ALTER TABLE ... ADD COLUMN blocks here.
+    }
+
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Keep user data: never drop tables on downgrade either.
+        createAll(db)
+    }
+
+    private fun createAll(db: SQLiteDatabase) {
         db.execSQL(
-            """CREATE TABLE watch_history(
+            """CREATE TABLE IF NOT EXISTS watch_history(
                 mediaKey TEXT PRIMARY KEY, title TEXT NOT NULL, sourceUri TEXT NOT NULL,
                 positionMs INTEGER NOT NULL, durationMs INTEGER NOT NULL,
                 lastPlayedAt INTEGER NOT NULL, completed INTEGER NOT NULL)"""
         )
         db.execSQL(
-            """CREATE TABLE bookmarks(
+            """CREATE TABLE IF NOT EXISTS bookmarks(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, mediaKey TEXT NOT NULL, title TEXT NOT NULL,
                 timeMs INTEGER NOT NULL, note TEXT NOT NULL, createdAt INTEGER NOT NULL)"""
         )
-    }
-
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS watch_history")
-        db.execSQL("DROP TABLE IF EXISTS bookmarks")
-        onCreate(db)
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS stream_history(
+                url TEXT PRIMARY KEY, title TEXT NOT NULL, userAgent TEXT NOT NULL,
+                headersJson TEXT NOT NULL, lastPlayedAt INTEGER NOT NULL)"""
+        )
     }
 
     companion object {

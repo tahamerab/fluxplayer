@@ -166,6 +166,11 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun setSubFontSize(size: Int) = mpv.setPropertyInt("sub-font-size", size)
     fun setSubCodepage(cp: String) = mpv.setPropertyString("sub-codepage", cp)
     fun setAudioOnly(on: Boolean) = mpv.setPropertyString("vid", if (on) "no" else "auto")
+    /** Per-stream HTTP configuration (network streams with custom UA / headers). */
+    fun setUserAgent(ua: String) { if (ua.isNotBlank()) mpv.setPropertyString("user-agent", ua) }
+    fun setHttpHeaders(headers: List<String>) {
+        mpv.setPropertyString("http-header-fields", headers.filter { it.isNotBlank() }.joinToString(","))
+    }
 
     val mpvVersion: String get() = mpv.getPropertyString("mpv-version") ?: "unknown"
 
