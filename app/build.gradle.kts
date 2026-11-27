@@ -5,12 +5,17 @@ plugins {
 
 android {
     namespace = "io.github.tahamerab.fluxplayer"
-    compileSdk = 37
+    // libmpv 1.4.0's AAR metadata requires compiling against API 37+; use the 37.1 minor platform.
+    compileSdk {
+        version = release(37) {
+            minor = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.tahamerab.fluxplayer"
         minSdk = 24
-        targetSdk = 37
+        targetSdk = 36
         // CI passes APP_VERSION_CODE=<github.run_number>; +100 keeps codes monotonic across pipelines.
         versionCode = 100 + (System.getenv("APP_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("APP_VERSION_NAME") ?: "0.1.0"

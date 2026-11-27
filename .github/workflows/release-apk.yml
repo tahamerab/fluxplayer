@@ -30,7 +30,7 @@ jobs:
         run: |
           SDKMANAGER="$(find $ANDROID_HOME $ANDROID_SDK_ROOT /usr/local/lib/android /opt/android -name sdkmanager -type f 2>/dev/null | head -1)"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;37.0.0"
 
       - name: Decode signing keystore from secrets
         env:
