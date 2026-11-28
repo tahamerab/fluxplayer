@@ -3,9 +3,12 @@ package io.github.tahamerab.fluxplayer.player
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
+import android.content.ContentValues
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.BatteryManager
 import android.os.Bundle
 import android.util.Rational
@@ -253,9 +256,6 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     LaunchedEffect(pillText) { if (pillText != null) { delay(750); pillText = null } }
     LaunchedEffect(meter) { if (meter != null) { delay(850); meter = null } }
 
-    // Part A: re-apply DSP when the drawer's EQ master switch / reverb changes.
-    LaunchedEffect(liveSettings.eqEnabled, liveSettings.reverb) { applyDsp() }
-
     // Part A: Display > Screen orientation default.
     LaunchedEffect(liveSettings.playerOrientation, state.videoWidth) {
         when (liveSettings.playerOrientation) {
@@ -312,9 +312,6 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     }.getOrNull()
 
     val subPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        if (PlayerController.queue.size > 1) PlayerController.playNext(manual = true) else onFinish()
-    }
         if (uri != null) materialize(uri, "sub")?.let { path ->
             engine.addSubFile(path)
             transcript = SubtitleTools.parse(File(path))
@@ -323,6 +320,9 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     }
     val shaderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) materialize(uri, "shader")?.let { path -> engine.setShaders(listOf(path)); pillText = "Shader applied" }
+    }
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (PlayerController.queue.size > 1) PlayerController.playNext(manual = true) else onFinish()
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) materialize(uri, "audio")?.let { engine.addAudioFile(it) }
@@ -381,6 +381,9 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
             )
         )
     }
+
+    // Part A: re-apply DSP when the drawer's EQ master switch / reverb changes.
+    LaunchedEffect(liveSettings.eqEnabled, liveSettings.reverb) { applyDsp() }
 
     fun cycleDecoder() {
         decoderMode = when (decoderMode) { "hwplus" -> "hw"; "hw" -> "sw"; else -> "hwplus" }

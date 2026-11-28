@@ -115,13 +115,9 @@ class PlaybackService : Service() {
              * play/pause (after a short window), a double press skips to Next
              * and a triple press goes to Previous — the MX convention.
              */
-            override fun onMediaButtonEvent(
-                session: MediaSession,
-                controller: MediaSession.ControllerInfo,
-                intent: android.content.Intent
-            ): Boolean {
+            override fun onMediaButtonEvent(intent: android.content.Intent): Boolean {
                 val ev = intent.getParcelableExtra<android.view.KeyEvent>(android.content.Intent.EXTRA_KEY_EVENT)
-                    ?: return super.onMediaButtonEvent(session, controller, intent)
+                    ?: return super.onMediaButtonEvent(intent)
                 if (ev.action != android.view.KeyEvent.ACTION_DOWN) return true
                 return when (ev.keyCode) {
                     android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -134,7 +130,7 @@ class PlaybackService : Service() {
                     }
                     android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { PlayerController.mediaNext(); true }
                     android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { PlayerController.mediaPrevious(); true }
-                    else -> super.onMediaButtonEvent(session, controller, intent)
+                    else -> super.onMediaButtonEvent(intent)
                 }
             }
         }, Handler(Looper.getMainLooper()))
