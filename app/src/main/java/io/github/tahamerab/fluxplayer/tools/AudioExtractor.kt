@@ -16,8 +16,9 @@ import java.nio.ByteBuffer
 
 /** Extracts the audio track of a video losslessly (stream copy) into Music/FluxPlayer (.m4a). */
 object AudioExtractor {
-    suspend fun extract(context: Context, sourcePath: String, baseName: String): Uri? =
-        withContext(Dispatchers.IO) {
+    suspend fun extract(context: Context, sourcePath: String, baseName: String): Uri? {
+        ProgressNotifier.start(context, ProgressNotifier.ID_AUDIO_EXTRACT, "Extracting audio", baseName)
+        val result = withContext(Dispatchers.IO) {
             runCatching {
                 val extractor = MediaExtractor()
                 extractor.setDataSource(sourcePath)
@@ -66,4 +67,11 @@ object AudioExtractor {
                 uri
             }.getOrNull()
         }
+        if (result != null) {
+            ProgressNotifier.done(context, ProgressNotifier.ID_AUDIO_EXTRACT, "Audio extracted", "$baseName → Music/FluxPlayer")
+        } else {
+            ProgressNotifier.done(context, ProgressNotifier.ID_AUDIO_EXTRACT, "Audio extraction failed", baseName)
+        }
+        return result
+    }
 }

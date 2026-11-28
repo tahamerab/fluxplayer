@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FluxPlayer</string>
+    <string name="folders">Dossiers</string>
+    <string name="search_videos">Rechercher des vidéos…</string>
+    <string name="pill_audio">Audio</string>
+    <string name="pill_privacy">Confidentialité</string>
+    <string name="pill_playlists">Playlists</string>
+    <string name="pill_network_stream">Flux réseau</string>
+    <string name="pill_tools">Outils</string>
+    <string name="menu">Menu</string>
+    <string name="hub_private_folder">Dossier privé</string>
+    <string name="hub_playlists">Playlists vidéo</string>
+    <string name="hub_media_manager">Gestionnaire de médias</string>
+    <string name="hub_network_stream">Flux réseau</string>
+    <string name="hub_extract_audio">Extraire l\'audio</string>
+    <string name="hub_trim_video">Rogner la vidéo</string>
+    <string name="hub_backup">Sauvegarde et restauration</string>
+    <string name="hub_app_theme">Thème de l\'app</string>
+    <string name="hub_settings">Paramètres</string>
+    <string name="hub_about">À propos de FluxPlayer</string>
+    <string name="hub_quit">Quitter</string>
+    <string name="settings">Paramètres</string>
+    <string name="cat_list">Liste</string>
+    <string name="cat_list_sub">Mode d\'affichage, disposition, tri, dossiers masqués, racines d\'analyse</string>
+    <string name="cat_player">Lecteur</string>
+    <string name="cat_player_sub">Gestes, avance par double appui, verrouillage, reprise</string>
+    <string name="cat_decoder">Décodeur</string>
+    <string name="cat_decoder_sub">Décodeur par défaut et repli automatique</string>
+    <string name="cat_audio">Audio</string>
+    <string name="cat_audio_sub">Amplification logicielle jusqu\'à 200 %</string>
+    <string name="cat_subtitle">Sous-titres</string>
+    <string name="cat_subtitle_sub">Langues des sous-titres en ligne et gestes</string>
+    <string name="cat_general">Général</string>
+    <string name="cat_general_sub">Effacer l\'historique, le cache des vignettes, sauvegarde</string>
+    <string name="cat_development">Développement</string>
+    <string name="cat_development_sub">Moteur, shaders, désentrelacement, diagnostics</string>
+    <string name="cat_language">Langue de l\'app</string>
+    <string name="cat_language_sub">Système / English / العربية / Français</string>
+    <string name="playlists_title">Playlists vidéo</string>
+    <string name="playlists_create">Créer une playlist</string>
+    <string name="playlists_empty">Aucune playlist pour le moment.</string>
+    <string name="manager_title">Gestionnaire de médias</string>
+    <string name="manager_storage">Stockage</string>
+    <string name="vault_title">Dossier privé</string>
+</resources>

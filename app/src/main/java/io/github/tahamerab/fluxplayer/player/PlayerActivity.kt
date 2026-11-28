@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.tahamerab.fluxplayer.audio.AudioDsp
 import io.github.tahamerab.fluxplayer.data.Bookmark
+import io.github.tahamerab.fluxplayer.data.MediaMemory
 import io.github.tahamerab.fluxplayer.data.FluxDatabase
 import io.github.tahamerab.fluxplayer.settings.FluxSettings
 import io.github.tahamerab.fluxplayer.subs.OnlineSubResult
@@ -94,17 +95,24 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         FluxSettings.init(this)
-        val source = intent.getStringExtra(EXTRA_SOURCE) ?: run { finish(); return }
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "FluxPlayer"
+        val viewData = intent.dataString?.takeIf {
+            FluxSettings.current().playMediaLinks && intent.action == android.content.Intent.ACTION_VIEW
+        }
+        val source = intent.getStringExtra(EXTRA_SOURCE) ?: viewData ?: run { finish(); return }
+        val isPrivate = intent.getBooleanExtra(EXTRA_PRIVATE, false)
+        val title = intent.getStringExtra(EXTRA_TITLE)
+            ?: viewData?.substringAfterLast('/')?.substringBefore('?')?.ifBlank { null } ?: "FluxPlayer"
         val mediaKey = intent.getStringExtra(EXTRA_KEY) ?: source
         val startMs = intent.getLongExtra(EXTRA_START_MS, 0)
         val ua = intent.getStringExtra(EXTRA_UA)?.takeIf { it.isNotBlank() }
         val headers = intent.getStringExtra(EXTRA_HEADERS)?.lines()?.filter { it.isNotBlank() } ?: emptyList()
-        PlayerController.play(this, source, title, mediaKey, startMs, ua, headers)
+        PlayerController.play(this, source, title, mediaKey, startMs, ua, headers, isPrivate)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = Color(0xFF101010), primary = MxBlue)) {
                 PlayerScreen(title = title, mediaKey = mediaKey, inPip = inPip.value,
-                    onEnterPip = { enterPip() }, onBack = { finish() }, onFinish = { finish() })
+                    onEnterPip = { enterPip() },
+                    onBack = { if (!FluxSettings.current().backgroundPlay) PlayerController.stopPlaybackNow(); finish() },
+                    onFinish = { if (!FluxSettings.current().backgroundPlay) PlayerController.stopPlaybackNow(); finish() })
             }
         }
     }
@@ -138,14 +146,16 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_START_MS = "extra_start_ms"
         const val EXTRA_UA = "extra_ua"
         const val EXTRA_HEADERS = "extra_headers"
+        const val EXTRA_PRIVATE = "extra_private"
 
         fun intent(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0,
-                   userAgent: String? = null, headers: List<String> = emptyList()): Intent =
+                   userAgent: String? = null, headers: List<String> = emptyList(), isPrivate: Boolean = false): Intent =
             Intent(context, PlayerActivity::class.java).apply {
                 putExtra(EXTRA_SOURCE, source)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_KEY, mediaKey)
                 putExtra(EXTRA_START_MS, startMs)
+                if (isPrivate) putExtra(EXTRA_PRIVATE, true)
                 if (!userAgent.isNullOrBlank()) putExtra(EXTRA_UA, userAgent)
                 if (headers.isNotEmpty()) putExtra(EXTRA_HEADERS, headers.joinToString("\n"))
             }
@@ -311,10 +321,25 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
         f.absolutePath
     }.getOrNull()
 
+    fun italicSlashProcessed(path: String): String {
+        if (!FluxSettings.current().italicSlash) return path
+        return runCatching {
+            val src = File(path)
+            val out = File(context.cacheDir, "ital_" + src.name)
+            out.writeText(
+                src.readText().lines().joinToString("\n") { line ->
+                    val t = line.trim()
+                    if (t.length > 2 && t.startsWith("/") && t.endsWith("/")) "<i>" + t.removePrefix("/").removeSuffix("/") + "</i>" else line
+                }
+            )
+            out.absolutePath
+        }.getOrDefault(path)
+    }
     val subPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) materialize(uri, "sub")?.let { path ->
-            engine.addSubFile(path)
-            transcript = SubtitleTools.parse(File(path))
+            val finalPath = italicSlashProcessed(path)
+            engine.addSubFile(finalPath)
+            transcript = SubtitleTools.parse(File(finalPath))
             pillText = "Subtitle loaded"
         }
     }
@@ -364,7 +389,54 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
             engine.setSubBackColor("0x%02x000000".format(a))
         }
         delay(900)
-        SubtitleMemory.pathFor(context, mediaKey)?.let { engine.addSubFile(it) }
+        SubtitleMemory.pathFor(context, mediaKey)?.let { engine.addSubFile(italicSlashProcessed(it)) }
+        // ---- Part B: subtitle/audio defaults, speed, deinterlace, shaders ----
+        engine.setSubBold(st.subBold)
+        engine.setSubColor("#%08X".format(st.subColorHex))
+        if (st.defaultSubSync != 0) engine.setSubDelay(st.defaultSubSync / 1000.0)
+        var totalAudioDelay = st.audioDelayDefault
+        if (st.bluetoothDelay != 0) {
+            val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+            val btActive = am?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.any {
+                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            } == true
+            if (btActive) totalAudioDelay += st.bluetoothDelay
+        }
+        if (totalAudioDelay != 0) engine.setAudioDelay(totalAudioDelay / 1000.0)
+        if (st.defaultPlaybackSpeed != 1.0f) engine.setSpeed(st.defaultPlaybackSpeed.toDouble())
+        if (st.deinterlaceDefault) engine.setDeinterlace(true)
+        if (st.shadersDefault.isNotBlank() && File(st.shadersDefault).exists()) {
+            engine.setShaders(listOf(st.shadersDefault))
+        }
+        if (st.subtitleFolder.isNotBlank()) {
+            val base = PlayerController.currentSource.substringAfterLast('/').substringBeforeLast('.')
+            if (base.isNotBlank()) {
+                File(st.subtitleFolder).listFiles()?.firstOrNull {
+                    it.isFile && it.nameWithoutExtension == base &&
+                        it.extension.lowercase() in setOf("srt", "ass", "ssa", "vtt")
+                }?.let { engine.addSubFile(it.absolutePath) }
+            }
+        }
+        // ---- Part B: remembered selections / preferred audio language ----
+        if (!PlayerController.currentPrivate) {
+            delay(500)
+            val mem = if (st.rememberSelections) dao.mediaMemory(mediaKey) else null
+            if (mem != null) {
+                if (mem.audioTrack >= 0) engine.setAudioTrack(mem.audioTrack)
+                if (mem.subTrack >= 0) engine.setSubTrack(mem.subTrack)
+                else if (mem.subTrack == -2) engine.setSubTrack(null)
+                if (mem.decoder.isNotBlank() && mem.decoder != decoderMode) {
+                    decoderMode = mem.decoder
+                    PlayerController.switchDecoder(mem.decoder)
+                    hwdecShown = PlayerController.currentHwdec
+                }
+            } else if (st.preferredAudioLang != "auto") {
+                engine.tracks().firstOrNull {
+                    it.type == "audio" && (it.lang ?: "").startsWith(st.preferredAudioLang)
+                }?.let { engine.setAudioTrack(it.id) }
+            }
+        }
     }
 
     fun applyDsp() {
@@ -388,6 +460,7 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     fun cycleDecoder() {
         decoderMode = when (decoderMode) { "hwplus" -> "hw"; "hw" -> "sw"; else -> "hwplus" }
         FluxSettings.setDecoderMode(decoderMode)
+        saveTrackMemory(context, scope, mediaKey, decoder = decoderMode)
         PlayerController.switchDecoder(decoderMode)
         hwdecShown = PlayerController.currentHwdec
     }
@@ -413,6 +486,13 @@ private fun PlayerScreen(title: String, mediaKey: String, inPip: Boolean, onEnte
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // Part B: loading animation (Settings > Player) while the file opens.
+        if (!state.fileLoaded && liveSettings.loadingAnimation) {
+            CircularProgressIndicator(
+                color = MxBlue,
+                modifier = Modifier.align(Alignment.Center).size(52.dp)
+            )
+        }
         AndroidView(
             factory = { ctx ->
                 SurfaceView(ctx).apply {
@@ -1185,14 +1265,14 @@ private fun TracksSheet(
     Column(Modifier.padding(16.dp)) {
         Text("Audio tracks", style = MaterialTheme.typography.titleMedium)
         tracks.filter { it.type == "audio" }.forEach { t ->
-            TextButton(onClick = { engine.setAudioTrack(t.id); tracks = engine.tracks() }) { Text((if (t.selected) "✓ " else "") + t.label) }
+            TextButton(onClick = { engine.setAudioTrack(t.id); tracks = engine.tracks(); saveTrackMemory(context, scope, mediaKey, audio = t.id) }) { Text((if (t.selected) "✓ " else "") + t.label) }
         }
         TextButton(onClick = onLoadAudio) { Text("+ Load external audio…") }
         Spacer(Modifier.height(8.dp))
         Text("Subtitles (primary)", style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = { engine.setSubTrack(null); tracks = engine.tracks() }) { Text("Off") }
+        TextButton(onClick = { engine.setSubTrack(null); tracks = engine.tracks(); saveTrackMemory(context, scope, mediaKey, sub = -2) }) { Text("Off") }
         tracks.filter { it.type == "sub" }.forEach { t ->
-            TextButton(onClick = { engine.setSubTrack(t.id); tracks = engine.tracks() }) { Text((if (t.selected) "✓ " else "") + t.label) }
+            TextButton(onClick = { engine.setSubTrack(t.id); tracks = engine.tracks(); saveTrackMemory(context, scope, mediaKey, sub = t.id) }) { Text((if (t.selected) "✓ " else "") + t.label) }
         }
         Text("Secondary subtitles (top)", style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = { engine.setSecondarySubTrack(null) }) { Text("Off") }
@@ -1353,5 +1433,29 @@ private fun MoreSheet(
         TextButton(onClick = { engine.clearShaders() }) { Text("Clear shaders") }
         TextButton(onClick = { engine.setVideoZoom(0.0); engine.setVideoPan(0.0, 0.0) }) { Text("Reset zoom / pan") }
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+
+/** Part B: persist per-video audio/subtitle/decoder selections (Settings > Player). */
+private fun saveTrackMemory(
+    context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    mediaKey: String,
+    audio: Int? = null,
+    sub: Int? = null,
+    decoder: String? = null
+) {
+    if (!FluxSettings.current().rememberSelections) return
+    scope.launch {
+        val dao = FluxDatabase.get(context).dao()
+        val cur = dao.mediaMemory(mediaKey) ?: MediaMemory(mediaKey)
+        dao.saveMediaMemory(
+            cur.copy(
+                audioTrack = audio ?: cur.audioTrack,
+                subTrack = sub ?: cur.subTrack,
+                decoder = decoder ?: cur.decoder
+            )
+        )
     }
 }

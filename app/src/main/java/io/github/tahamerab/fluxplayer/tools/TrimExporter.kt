@@ -20,8 +20,9 @@ import java.nio.ByteBuffer
  * exotic containers may fail and report false.
  */
 object TrimExporter {
-    suspend fun trim(context: Context, sourcePath: String, startMs: Long, endMs: Long): Uri? =
-        withContext(Dispatchers.IO) {
+    suspend fun trim(context: Context, sourcePath: String, startMs: Long, endMs: Long): Uri? {
+        ProgressNotifier.start(context, ProgressNotifier.ID_TRIM, "Trimming video", File(sourcePath).name)
+        val result = withContext(Dispatchers.IO) {
             runCatching {
                 val extractor = MediaExtractor()
                 extractor.setDataSource(sourcePath)
@@ -80,4 +81,11 @@ object TrimExporter {
                 uri
             }.getOrNull()
         }
+        if (result != null) {
+            ProgressNotifier.done(context, ProgressNotifier.ID_TRIM, "Video trimmed", "Saved to Movies/FluxPlayer")
+        } else {
+            ProgressNotifier.done(context, ProgressNotifier.ID_TRIM, "Trim failed", File(sourcePath).name)
+        }
+        return result
+    }
 }

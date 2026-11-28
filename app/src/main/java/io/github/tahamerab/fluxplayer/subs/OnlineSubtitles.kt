@@ -28,7 +28,14 @@ data class OnlineSubResult(
 object OnlineSubtitles {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private fun log(msg: String) {
+        if (io.github.tahamerab.fluxplayer.settings.FluxSettings.current().logOnlineSubs) {
+            android.util.Log.d("FluxSubs", msg)
+        }
+    }
+
     suspend fun search(query: String, languageId: String): List<OnlineSubResult> = withContext(Dispatchers.IO) {
+        log("search query='$query' lang=$languageId")
         runCatching {
             val q = URLEncoder.encode(query.trim(), "UTF-8")
             val url = URL("https://rest.opensubtitles.org/search/query-$q/sublanguageid-$languageId")
@@ -95,6 +102,7 @@ object OnlineSubtitles {
 
     /** Search by MovieHash (far more accurate than by name when it hits). */
     suspend fun searchByHash(hash: String, sizeBytes: Long, languageId: String): List<OnlineSubResult> = withContext(Dispatchers.IO) {
+        log("hash search hash=$hash size=$sizeBytes lang=$languageId")
         runCatching {
             val url = URL("https://rest.opensubtitles.org/search/moviebytesize-$sizeBytes/moviehash-$hash/sublanguageid-$languageId")
             val conn = (url.openConnection() as HttpURLConnection).apply {

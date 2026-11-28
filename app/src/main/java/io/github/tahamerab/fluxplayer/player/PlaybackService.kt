@@ -74,7 +74,7 @@ class PlaybackService : Service() {
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            PlayerController.mediaPause()
+            if (io.github.tahamerab.fluxplayer.settings.FluxSettings.current().pauseOnHeadsetDisconnect) PlayerController.mediaPause()
         }
     }
 
@@ -116,12 +116,18 @@ class PlaybackService : Service() {
              * and a triple press goes to Previous — the MX convention.
              */
             override fun onMediaButtonEvent(intent: android.content.Intent): Boolean {
+                if (!io.github.tahamerab.fluxplayer.settings.FluxSettings.current().mediaButtons) return super.onMediaButtonEvent(intent)
                 val ev = intent.getParcelableExtra<android.view.KeyEvent>(android.content.Intent.EXTRA_KEY_EVENT)
                     ?: return super.onMediaButtonEvent(intent)
                 if (ev.action != android.view.KeyEvent.ACTION_DOWN) return true
                 return when (ev.keyCode) {
                     android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                     android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
+                        if (!io.github.tahamerab.fluxplayer.settings.FluxSettings.current().mediaMultiPress) {
+                            pressCount = 1
+                            pressRunnable.run()
+                            return true
+                        }
                         pressCount++
                         pressHandler?.removeCallbacks(pressRunnable)
                         if (pressCount >= 3) pressRunnable.run()
@@ -134,7 +140,7 @@ class PlaybackService : Service() {
                 }
             }
         }, Handler(Looper.getMainLooper()))
-        mediaSession.isActive = true
+        mediaSession.isActive = io.github.tahamerab.fluxplayer.settings.FluxSettings.current().mediaButtons
         requestAudioFocus()
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -147,6 +153,7 @@ class PlaybackService : Service() {
     }
 
     private fun requestAudioFocus() {
+        if (!io.github.tahamerab.fluxplayer.settings.FluxSettings.current().playAlone) return
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
@@ -166,7 +173,11 @@ class PlaybackService : Service() {
             if (source != artworkSource) {
                 artworkSource = source
                 scope.launch {
-                    artwork = withContext(Dispatchers.IO) { loadArtwork(source) }
+                    artwork = withContext(Dispatchers.IO) {
+                        if (!PlayerController.currentPrivate &&
+                            io.github.tahamerab.fluxplayer.settings.FluxSettings.current().albumArt
+                        ) loadArtwork(source) else null
+                    }
                     lastNotifSig = ""
                 }
             }
@@ -185,7 +196,8 @@ class PlaybackService : Service() {
                     )
                     .build()
             )
-            val title = PlayerController.currentTitle.ifBlank { "FluxPlayer" }
+            val title = if (PlayerController.currentPrivate) "FluxPlayer"
+                else PlayerController.currentTitle.ifBlank { "FluxPlayer" }
             if (title != lastTitle) {
                 lastTitle = title
                 mediaSession.setMetadata(
@@ -259,7 +271,10 @@ class PlaybackService : Service() {
             Notification.Action.Builder(icon, label, actionIntent(action, code)).build()
         return Notification.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(PlayerController.currentTitle.ifBlank { "FluxPlayer" })
+            .setContentTitle(
+                if (PlayerController.currentPrivate) "FluxPlayer"
+                else PlayerController.currentTitle.ifBlank { "FluxPlayer" }
+            )
             .setContentText(if (paused) "Paused" else "Playing")
             .setLargeIcon(artwork)
             .setContentIntent(openIntent)

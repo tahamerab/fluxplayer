@@ -68,7 +68,50 @@ data class SettingsState(
     val fastSeek: Boolean = false,          // keyframe (fast) seeking instead of exact
     val backToListOnEnd: Boolean = false,
     val eqEnabled: Boolean = true,
-    val reverb: Int = 0                     // 0 off | 1 room | 2 hall | 3 cathedral
+    val reverb: Int = 0                     // 0 off | 1 room | 2 hall | 3 cathedral,
+    // --- Part B: library view, playlists, player/audio/subtitle parity ---
+    val viewFields: Set<String> = setOf("thumbnail", "length", "extension", "played", "resolution", "framerate", "path", "size", "date"),
+    val recognizeNomedia: Boolean = true,
+    val showHiddenFiles: Boolean = false,
+    val newTagDays: Int = 7,                // 0 = NEW tag off
+    val lastMediaHighlight: Boolean = true,
+    val scrollToLastMedia: Boolean = false,
+    val selectViaThumbnail: Boolean = false,
+    val floatingResumeButton: Boolean = true,
+    val extensionsFilter: String = "",      // comma-separated, empty = all
+    val doubleTapBackExit: Boolean = false,
+    val quickZoom: Boolean = false,
+    val resumeOnlyFirst: Boolean = false,
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val rememberSelections: Boolean = true,
+    val backgroundPlay: Boolean = true,
+    val playAlone: Boolean = true,
+    val mediaButtons: Boolean = true,
+    val mediaMultiPress: Boolean = true,
+    val albumArt: Boolean = true,
+    val smoothSwitch: Boolean = false,
+    val loadingAnimation: Boolean = true,
+    val pauseOnHeadsetDisconnect: Boolean = true,
+    val fadeOnStart: Boolean = false,
+    val fadeOnSeek: Boolean = false,
+    val preferredAudioLang: String = "auto",
+    val audioDelayDefault: Int = 0,
+    val bluetoothDelay: Int = 0,
+    val audioPassthrough: Boolean = false,
+    val subtitleFolder: String = "",
+    val defaultSubSync: Int = 0,
+    val subBold: Boolean = false,
+    val subColorHex: Long = 0xFFFFFFFF,
+    val italicSlash: Boolean = false,
+    val playMediaLinks: Boolean = true,
+    val quitButton: Boolean = false,
+    val allowEditing: Boolean = true,
+    val deleteSubtitlesTogether: Boolean = false,
+    val cacheThumbnails: Boolean = true,
+    val logOnlineSubs: Boolean = false,
+    val shadersDefault: String = "",
+    val deinterlaceDefault: Boolean = false,
+    val decoderFallback: Boolean = true
 )
 
 /** Small persisted settings store (SharedPreferences + StateFlow for instant UI updates). */
@@ -141,7 +184,49 @@ object FluxSettings {
             fastSeek = prefs!!.getBoolean("fast_seek", false),
             backToListOnEnd = prefs!!.getBoolean("back_to_list_on_end", false),
             eqEnabled = prefs!!.getBoolean("eq_enabled", true),
-            reverb = prefs!!.getInt("reverb", 0)
+            reverb = prefs!!.getInt("reverb", 0),
+            viewFields = prefs!!.getStringSet("view_fields", setOf("thumbnail", "length", "extension", "played", "resolution", "framerate", "path", "size", "date")) ?: setOf("thumbnail", "length", "extension", "played", "resolution", "framerate", "path", "size", "date"),
+            recognizeNomedia = prefs!!.getBoolean("recognize_nomedia", true),
+            showHiddenFiles = prefs!!.getBoolean("show_hidden_files", false),
+            newTagDays = prefs!!.getInt("new_tag_days", 7),
+            lastMediaHighlight = prefs!!.getBoolean("last_media_highlight", true),
+            scrollToLastMedia = prefs!!.getBoolean("scroll_to_last_media", false),
+            selectViaThumbnail = prefs!!.getBoolean("select_via_thumbnail", false),
+            floatingResumeButton = prefs!!.getBoolean("floating_resume_button", true),
+            extensionsFilter = prefs!!.getString("extensions_filter", "") ?: "",
+            doubleTapBackExit = prefs!!.getBoolean("double_tap_back_exit", false),
+            quickZoom = prefs!!.getBoolean("quick_zoom", false),
+            resumeOnlyFirst = prefs!!.getBoolean("resume_only_first", false),
+            defaultPlaybackSpeed = prefs!!.getFloat("default_playback_speed", 1.0f),
+            rememberSelections = prefs!!.getBoolean("remember_selections", true),
+            backgroundPlay = prefs!!.getBoolean("background_play", true),
+            playAlone = prefs!!.getBoolean("play_alone", true),
+            mediaButtons = prefs!!.getBoolean("media_buttons", true),
+            mediaMultiPress = prefs!!.getBoolean("media_multi_press", true),
+            albumArt = prefs!!.getBoolean("album_art", true),
+            smoothSwitch = prefs!!.getBoolean("smooth_switch", false),
+            loadingAnimation = prefs!!.getBoolean("loading_animation", true),
+            pauseOnHeadsetDisconnect = prefs!!.getBoolean("pause_headset_disconnect", true),
+            fadeOnStart = prefs!!.getBoolean("fade_on_start", false),
+            fadeOnSeek = prefs!!.getBoolean("fade_on_seek", false),
+            preferredAudioLang = prefs!!.getString("preferred_audio_lang", "auto") ?: "auto",
+            audioDelayDefault = prefs!!.getInt("audio_delay_default", 0),
+            bluetoothDelay = prefs!!.getInt("bluetooth_delay", 0),
+            audioPassthrough = prefs!!.getBoolean("audio_passthrough", false),
+            subtitleFolder = prefs!!.getString("subtitle_folder", "") ?: "",
+            defaultSubSync = prefs!!.getInt("default_sub_sync", 0),
+            subBold = prefs!!.getBoolean("sub_bold", false),
+            subColorHex = prefs!!.getLong("sub_color_hex", 0xFFFFFFFF),
+            italicSlash = prefs!!.getBoolean("italic_slash", false),
+            playMediaLinks = prefs!!.getBoolean("play_media_links", true),
+            quitButton = prefs!!.getBoolean("quit_button", false),
+            allowEditing = prefs!!.getBoolean("allow_editing", true),
+            deleteSubtitlesTogether = prefs!!.getBoolean("delete_subs_together", false),
+            cacheThumbnails = prefs!!.getBoolean("cache_thumbnails", true),
+            logOnlineSubs = prefs!!.getBoolean("log_online_subs", false),
+            shadersDefault = prefs!!.getString("shaders_default", "") ?: "",
+            deinterlaceDefault = prefs!!.getBoolean("deinterlace_default", false),
+            decoderFallback = prefs!!.getBoolean("decoder_fallback", true)
         )
     }
 
@@ -207,6 +292,48 @@ object FluxSettings {
             ?.putBoolean("back_to_list_on_end", new.backToListOnEnd)
             ?.putBoolean("eq_enabled", new.eqEnabled)
             ?.putInt("reverb", new.reverb)
+            ?.putStringSet("view_fields", new.viewFields)
+            ?.putBoolean("recognize_nomedia", new.recognizeNomedia)
+            ?.putBoolean("show_hidden_files", new.showHiddenFiles)
+            ?.putInt("new_tag_days", new.newTagDays)
+            ?.putBoolean("last_media_highlight", new.lastMediaHighlight)
+            ?.putBoolean("scroll_to_last_media", new.scrollToLastMedia)
+            ?.putBoolean("select_via_thumbnail", new.selectViaThumbnail)
+            ?.putBoolean("floating_resume_button", new.floatingResumeButton)
+            ?.putString("extensions_filter", new.extensionsFilter)
+            ?.putBoolean("double_tap_back_exit", new.doubleTapBackExit)
+            ?.putBoolean("quick_zoom", new.quickZoom)
+            ?.putBoolean("resume_only_first", new.resumeOnlyFirst)
+            ?.putFloat("default_playback_speed", new.defaultPlaybackSpeed)
+            ?.putBoolean("remember_selections", new.rememberSelections)
+            ?.putBoolean("background_play", new.backgroundPlay)
+            ?.putBoolean("play_alone", new.playAlone)
+            ?.putBoolean("media_buttons", new.mediaButtons)
+            ?.putBoolean("media_multi_press", new.mediaMultiPress)
+            ?.putBoolean("album_art", new.albumArt)
+            ?.putBoolean("smooth_switch", new.smoothSwitch)
+            ?.putBoolean("loading_animation", new.loadingAnimation)
+            ?.putBoolean("pause_headset_disconnect", new.pauseOnHeadsetDisconnect)
+            ?.putBoolean("fade_on_start", new.fadeOnStart)
+            ?.putBoolean("fade_on_seek", new.fadeOnSeek)
+            ?.putString("preferred_audio_lang", new.preferredAudioLang)
+            ?.putInt("audio_delay_default", new.audioDelayDefault)
+            ?.putInt("bluetooth_delay", new.bluetoothDelay)
+            ?.putBoolean("audio_passthrough", new.audioPassthrough)
+            ?.putString("subtitle_folder", new.subtitleFolder)
+            ?.putInt("default_sub_sync", new.defaultSubSync)
+            ?.putBoolean("sub_bold", new.subBold)
+            ?.putLong("sub_color_hex", new.subColorHex)
+            ?.putBoolean("italic_slash", new.italicSlash)
+            ?.putBoolean("play_media_links", new.playMediaLinks)
+            ?.putBoolean("quit_button", new.quitButton)
+            ?.putBoolean("allow_editing", new.allowEditing)
+            ?.putBoolean("delete_subs_together", new.deleteSubtitlesTogether)
+            ?.putBoolean("cache_thumbnails", new.cacheThumbnails)
+            ?.putBoolean("log_online_subs", new.logOnlineSubs)
+            ?.putString("shaders_default", new.shadersDefault)
+            ?.putBoolean("deinterlace_default", new.deinterlaceDefault)
+            ?.putBoolean("decoder_fallback", new.decoderFallback)
             ?.apply()
     }
 
@@ -267,5 +394,53 @@ object FluxSettings {
     fun setBackToListOnEnd(v: Boolean) = update(_state.value.copy(backToListOnEnd = v))
     fun setEqEnabled(v: Boolean) = update(_state.value.copy(eqEnabled = v))
     fun setReverb(v: Int) = update(_state.value.copy(reverb = v))
+    fun setViewFields(v: Set<String>) = update(_state.value.copy(viewFields = v))
+    fun setRecognizeNomedia(v: Boolean) = update(_state.value.copy(recognizeNomedia = v))
+    fun setShowHiddenFiles(v: Boolean) = update(_state.value.copy(showHiddenFiles = v))
+    fun setNewTagDays(v: Int) = update(_state.value.copy(newTagDays = v))
+    fun setLastMediaHighlight(v: Boolean) = update(_state.value.copy(lastMediaHighlight = v))
+    fun setScrollToLastMedia(v: Boolean) = update(_state.value.copy(scrollToLastMedia = v))
+    fun setSelectViaThumbnail(v: Boolean) = update(_state.value.copy(selectViaThumbnail = v))
+    fun setFloatingResumeButton(v: Boolean) = update(_state.value.copy(floatingResumeButton = v))
+    fun setExtensionsFilter(v: String) = update(_state.value.copy(extensionsFilter = v))
+    fun setDoubleTapBackExit(v: Boolean) = update(_state.value.copy(doubleTapBackExit = v))
+    fun setQuickZoom(v: Boolean) = update(_state.value.copy(quickZoom = v))
+    fun setResumeOnlyFirst(v: Boolean) = update(_state.value.copy(resumeOnlyFirst = v))
+    fun setDefaultPlaybackSpeed(v: Float) = update(_state.value.copy(defaultPlaybackSpeed = v))
+    fun setRememberSelections(v: Boolean) = update(_state.value.copy(rememberSelections = v))
+    fun setBackgroundPlay(v: Boolean) = update(_state.value.copy(backgroundPlay = v))
+    fun setPlayAlone(v: Boolean) = update(_state.value.copy(playAlone = v))
+    fun setMediaButtons(v: Boolean) = update(_state.value.copy(mediaButtons = v))
+    fun setMediaMultiPress(v: Boolean) = update(_state.value.copy(mediaMultiPress = v))
+    fun setAlbumArt(v: Boolean) = update(_state.value.copy(albumArt = v))
+    fun setSmoothSwitch(v: Boolean) = update(_state.value.copy(smoothSwitch = v))
+    fun setLoadingAnimation(v: Boolean) = update(_state.value.copy(loadingAnimation = v))
+    fun setPauseOnHeadsetDisconnect(v: Boolean) = update(_state.value.copy(pauseOnHeadsetDisconnect = v))
+    fun setFadeOnStart(v: Boolean) = update(_state.value.copy(fadeOnStart = v))
+    fun setFadeOnSeek(v: Boolean) = update(_state.value.copy(fadeOnSeek = v))
+    fun setPreferredAudioLang(v: String) = update(_state.value.copy(preferredAudioLang = v))
+    fun setAudioDelayDefault(v: Int) = update(_state.value.copy(audioDelayDefault = v))
+    fun setBluetoothDelay(v: Int) = update(_state.value.copy(bluetoothDelay = v))
+    fun setAudioPassthrough(v: Boolean) = update(_state.value.copy(audioPassthrough = v))
+    fun setSubtitleFolder(v: String) = update(_state.value.copy(subtitleFolder = v))
+    fun setDefaultSubSync(v: Int) = update(_state.value.copy(defaultSubSync = v))
+    fun setSubBold(v: Boolean) = update(_state.value.copy(subBold = v))
+    fun setSubColorHex(v: Long) = update(_state.value.copy(subColorHex = v))
+    fun setItalicSlash(v: Boolean) = update(_state.value.copy(italicSlash = v))
+    fun setPlayMediaLinks(v: Boolean) = update(_state.value.copy(playMediaLinks = v))
+    fun setQuitButton(v: Boolean) = update(_state.value.copy(quitButton = v))
+    fun setAllowEditing(v: Boolean) = update(_state.value.copy(allowEditing = v))
+    fun setDeleteSubtitlesTogether(v: Boolean) = update(_state.value.copy(deleteSubtitlesTogether = v))
+    fun setCacheThumbnails(v: Boolean) = update(_state.value.copy(cacheThumbnails = v))
+    fun setLogOnlineSubs(v: Boolean) = update(_state.value.copy(logOnlineSubs = v))
+    fun setShadersDefault(v: String) = update(_state.value.copy(shadersDefault = v))
+    fun setDeinterlaceDefault(v: Boolean) = update(_state.value.copy(deinterlaceDefault = v))
+    fun setDecoderFallback(v: Boolean) = update(_state.value.copy(decoderFallback = v))
+
+    /** Reset every setting to its factory default (General > Reset settings). */
+    fun resetAll() {
+        prefs?.edit()?.clear()?.apply()
+        _state.value = SettingsState()
+    }
     fun current(): SettingsState = _state.value
 }

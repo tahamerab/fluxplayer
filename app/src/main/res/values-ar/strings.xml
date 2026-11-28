@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FluxPlayer</string>
+    <string name="folders">المجلدات</string>
+    <string name="search_videos">بحث في الفيديوهات…</string>
+    <string name="pill_audio">الصوت</string>
+    <string name="pill_privacy">الخصوصية</string>
+    <string name="pill_playlists">قوائم التشغيل</string>
+    <string name="pill_network_stream">بث الشبكة</string>
+    <string name="pill_tools">الأدوات</string>
+    <string name="menu">القائمة</string>
+    <string name="hub_private_folder">المجلد الخاص</string>
+    <string name="hub_playlists">قوائم تشغيل الفيديو</string>
+    <string name="hub_media_manager">مدير الوسائط</string>
+    <string name="hub_network_stream">بث الشبكة</string>
+    <string name="hub_extract_audio">استخراج الصوت</string>
+    <string name="hub_trim_video">قص الفيديو</string>
+    <string name="hub_backup">النسخ الاحتياطي والاستعادة</string>
+    <string name="hub_app_theme">مظهر التطبيق</string>
+    <string name="hub_settings">الإعدادات</string>
+    <string name="hub_about">حول FluxPlayer</string>
+    <string name="hub_quit">خروج</string>
+    <string name="settings">الإعدادات</string>
+    <string name="cat_list">القائمة</string>
+    <string name="cat_list_sub">وضع العرض والتخطيط والفرز والمجلدات المخفية وجذور المسح</string>
+    <string name="cat_player">المشغّل</string>
+    <string name="cat_player_sub">الإيماءات والتقديم بالنقر المزدوج ونوع القفل وسلوك الاستئناف</string>
+    <string name="cat_decoder">فك الترميز</string>
+    <string name="cat_decoder_sub">المفكك الافتراضي والرجوع التلقائي</string>
+    <string name="cat_audio">الصوت</string>
+    <string name="cat_audio_sub">رفع مستوى الصوت برمجيًا حتى 200%</string>
+    <string name="cat_subtitle">الترجمة</string>
+    <string name="cat_subtitle_sub">لغات الترجمة عبر الإنترنت وإيماءات الترجمة</string>
+    <string name="cat_general">عام</string>
+    <string name="cat_general_sub">مسح سجل المشاهدة وذاكرة الصور المصغرة والنسخ الاحتياطي</string>
+    <string name="cat_development">التطوير</string>
+    <string name="cat_development_sub">المحرك والتظليل وإزالة التشابك وتشخيصات البناء</string>
+    <string name="cat_language">لغة التطبيق</string>
+    <string name="cat_language_sub">الافتراضي للنظام / English / العربية / Français</string>
+    <string name="playlists_title">قوائم تشغيل الفيديو</string>
+    <string name="playlists_create">إنشاء قائمة تشغيل جديدة</string>
+    <string name="playlists_empty">لا توجد قوائم تشغيل بعد.</string>
+    <string name="manager_title">مدير الوسائط</string>
+    <string name="manager_storage">التخزين</string>
+    <string name="vault_title">المجلد الخاص</string>
+</resources>

@@ -176,6 +176,7 @@ class MpvEngine private constructor(private val mpv: MPVLib) {
     fun setDeinterlace(on: Boolean) = mpv.setPropertyString("deinterlace", if (on) "yes" else "no")
     fun setPanscan(value: Double) = mpv.setPropertyDouble("panscan", value)
     fun setPitchCorrection(on: Boolean) = mpv.setPropertyString("audio-pitch-correction", if (on) "yes" else "no")
+    fun setAudioSpdif(value: String) = mpv.setPropertyString("audio-spdif", value)
     fun subSeek(direction: Int) = mpv.command(arrayOf("sub-seek", direction.toString()))
     fun setSubColor(hex: String) = mpv.setPropertyString("sub-color", hex)
     fun setSubBackColor(hex: String) = mpv.setPropertyString("sub-back-color", hex)

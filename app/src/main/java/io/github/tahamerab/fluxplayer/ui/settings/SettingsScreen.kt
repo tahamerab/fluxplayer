@@ -46,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
+import io.github.tahamerab.fluxplayer.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,7 +78,7 @@ private val CATEGORIES = listOf(
     Category("subtitle", "Subtitle", "Online subtitle languages and subtitle gestures", Icons.Filled.Subtitles, Color(0xFF5E35B1)),
     Category("general", "General", "Clear watch history, clear thumbnails cache, backup & restore", Icons.Filled.Palette, Color(0xFF546E7A)),
     Category("development", "Development", "Engine, shaders, deinterlace, build diagnostics", Icons.Filled.Code, Color(0xFF37474F)),
-    Category("language", "App Language", "System default / English / العربية", Icons.Filled.Language, Color(0xFF00695C))
+    Category("language", "App Language", "System default / English / العربية / Français", Icons.Filled.Language, Color(0xFF00695C))
 )
 
 @Composable
@@ -133,7 +135,7 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
 
     Column(Modifier.fillMaxSize()) {
         MxTopAppBar(
-            title = CATEGORIES.firstOrNull { it.id == category }?.title ?: "Settings",
+            title = CATEGORIES.firstOrNull { it.id == category }?.let { categoryTitle(it.id, it.title) } ?: stringResource(R.string.settings),
             showBack = true,
             onNavClick = { if (category != null) category = null else onBack() }
         )
@@ -148,8 +150,8 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                         Icon(c.icon, c.title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(c.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                            Text(c.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(categoryTitle(c.id, c.title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                            Text(categorySubtitle(c.id, c.subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -233,6 +235,27 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             Spacer(Modifier.width(8.dp))
                             Button(onClick = { FluxSettings.setDefaultUserAgent(uaInput.trim()) }) { Text("Save") }
                         }
+                        SectionLabel("Library behaviour")
+                        SwitchRow("Highlight the last media folder", settings.lastMediaHighlight) { FluxSettings.setLastMediaHighlight(it) }
+                        SwitchRow("Scroll to last media", settings.scrollToLastMedia) { FluxSettings.setScrollToLastMedia(it) }
+                        SwitchRow("Tap thumbnail to select", settings.selectViaThumbnail) { FluxSettings.setSelectViaThumbnail(it) }
+                        SwitchRow("Floating resume button", settings.floatingResumeButton) { FluxSettings.setFloatingResumeButton(it) }
+                        SwitchRow("Cache thumbnails", settings.cacheThumbnails) { FluxSettings.setCacheThumbnails(it) }
+                        SectionLabel("Period tagged as NEW")
+                        Row {
+                            listOf(0 to "Off", 1 to "1 day", 3 to "3 days", 7 to "7 days", 14 to "14 days", 30 to "30 days").forEach { (days, label) ->
+                                FilterChip(selected = settings.newTagDays == days, onClick = { FluxSettings.setNewTagDays(days) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("File extensions filter")
+                        Text("Comma-separated extensions to show (empty = all). Example: mp4,mkv — takes effect on the next library refresh.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        var extInput by remember(settings.extensionsFilter) { mutableStateOf(settings.extensionsFilter) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = extInput, onValueChange = { extInput = it }, placeholder = { Text("mp4, mkv, avi…") }, singleLine = true, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = { FluxSettings.setExtensionsFilter(extInput.trim()) }) { Text("Save") }
+                        }
                     }
                     "player" -> {
                         SectionLabel("Double-tap seek amount")
@@ -267,6 +290,50 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                         SwitchRow("Double-tap center = Play/Pause", settings.doubleTapCenterPlayPause) { FluxSettings.setDoubleTapCenterPlayPause(it) }
                         SwitchRow("Follow system brightness", settings.followSystemBrightness) { FluxSettings.setFollowSystemBrightness(it) }
                         SwitchRow("Show remaining time", settings.showRemainingTime) { FluxSettings.setShowRemainingTime(it) }
+                        SectionLabel("Display")
+                        Text("Orientation, full-screen mode, tap action, auto-hide timing and every gesture toggle also live in the player's Display drawer panel — both edit the same settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SectionLabel("Player orientation")
+                        Row {
+                            listOf("auto" to "Auto", "video" to "Video", "landscape" to "Landscape", "portrait" to "Portrait").forEach { (mode, label) ->
+                                FilterChip(selected = settings.playerOrientation == mode, onClick = { FluxSettings.setPlayerOrientation(mode) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Full screen")
+                        Row {
+                            listOf("auto" to "Auto", "on" to "On", "off" to "Off").forEach { (mode, label) ->
+                                FilterChip(selected = settings.fullscreenMode == mode, onClick = { FluxSettings.setFullscreenMode(mode) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Tap action")
+                        Row {
+                            listOf("ui" to "Show controls", "playpause" to "Play/Pause").forEach { (mode, label) ->
+                                FilterChip(selected = settings.tapAction == mode, onClick = { FluxSettings.setTapAction(mode) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Default playback speed")
+                        Row {
+                            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { v ->
+                                FilterChip(selected = settings.defaultPlaybackSpeed == v, onClick = { FluxSettings.setDefaultPlaybackSpeed(v) }, label = { Text("${v}x") })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Playback")
+                        SwitchRow("Remember per-video selections (audio / subtitle / decoder)", settings.rememberSelections) { FluxSettings.setRememberSelections(it) }
+                        SwitchRow("Resume only the first file of a queue", settings.resumeOnlyFirst) { FluxSettings.setResumeOnlyFirst(it) }
+                        SwitchRow("Back to list when playback ends", settings.backToListOnEnd) { FluxSettings.setBackToListOnEnd(it) }
+                        SwitchRow("Fast seeking (jump to keyframes)", settings.fastSeek) { FluxSettings.setFastSeek(it) }
+                        SwitchRow("Background play", settings.backgroundPlay) { FluxSettings.setBackgroundPlay(it) }
+                        SwitchRow("Play alone (take audio focus)", settings.playAlone) { FluxSettings.setPlayAlone(it) }
+                        SwitchRow("Loading animation", settings.loadingAnimation) { FluxSettings.setLoadingAnimation(it) }
+                        SectionLabel("Media buttons")
+                        SwitchRow("Headset / Bluetooth media buttons", settings.mediaButtons) { FluxSettings.setMediaButtons(it) }
+                        SwitchRow("Multi-press: double = Next, triple = Previous", settings.mediaMultiPress) { FluxSettings.setMediaMultiPress(it) }
+                        SwitchRow("Album art on lock screen / notification", settings.albumArt) { FluxSettings.setAlbumArt(it) }
+                        SwitchRow("Smooth switching (volume fade on play/pause)", settings.smoothSwitch) { FluxSettings.setSmoothSwitch(it) }
+                        SwitchRow("Double-tap Back to exit the app", settings.doubleTapBackExit) { FluxSettings.setDoubleTapBackExit(it) }
                     }
                     "decoder" -> {
                         SectionLabel("Default decoder")
@@ -281,6 +348,8 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
                         )
+
+                        SwitchRow("Automatic fallback HW+ → HW → SW", settings.decoderFallback) { FluxSettings.setDecoderFallback(it) }
                     }
                     "audio" -> {
                         SwitchRow("Volume boost up to 200%", settings.volumeBoost) { FluxSettings.setVolumeBoost(it) }
@@ -289,6 +358,34 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
                         )
+
+                        SectionLabel("Playback")
+                        SwitchRow("Pause on headset disconnect", settings.pauseOnHeadsetDisconnect) { FluxSettings.setPauseOnHeadsetDisconnect(it) }
+                        SwitchRow("Fade in on start", settings.fadeOnStart) { FluxSettings.setFadeOnStart(it) }
+                        SwitchRow("Fade on seek", settings.fadeOnSeek) { FluxSettings.setFadeOnSeek(it) }
+                        SwitchRow("Audio passthrough (bitstream over HDMI/SPDIF)", settings.audioPassthrough) { FluxSettings.setAudioPassthrough(it) }
+                        SectionLabel("Preferred audio language")
+                        Row {
+                            listOf("auto" to "Auto", "ar" to "العربية", "en" to "English", "fr" to "Français", "es" to "Español").forEach { (code, label) ->
+                                FilterChip(selected = settings.preferredAudioLang == code, onClick = { FluxSettings.setPreferredAudioLang(code) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Default audio delay")
+                        Row {
+                            listOf(-500, -200, 0, 200, 500).forEach { ms ->
+                                FilterChip(selected = settings.audioDelayDefault == ms, onClick = { FluxSettings.setAudioDelayDefault(ms) }, label = { Text(if (ms > 0) "+${ms}ms" else "${ms}ms") })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Bluetooth audio delay (auto-applied on BT output)")
+                        Row {
+                            listOf(0, 100, 200, 300, 500).forEach { ms ->
+                                FilterChip(selected = settings.bluetoothDelay == ms, onClick = { FluxSettings.setBluetoothDelay(ms) }, label = { Text("+${ms}ms") })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        Text("The equalizer itself (presets, 5-band custom, Bass Boost, Virtualizer, Reverb) lives in the player's drawer — changes there apply live.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                     }
                     "subtitle" -> {
                         SectionLabel("Preferred online subtitle languages")
@@ -318,6 +415,33 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
                         )
+
+                        SectionLabel("Subtitle folder")
+                        Text("Sidecar subtitles with the same file name are auto-loaded from this folder.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        var subFolderInput by remember(settings.subtitleFolder) { mutableStateOf(settings.subtitleFolder) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = subFolderInput, onValueChange = { subFolderInput = it }, placeholder = { Text("/storage/emulated/0/Subtitles") }, singleLine = true, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = { FluxSettings.setSubtitleFolder(subFolderInput.trim()) }) { Text("Save") }
+                        }
+                        SectionLabel("Default subtitle sync")
+                        Row {
+                            listOf(-500, -200, 0, 200, 500).forEach { ms ->
+                                FilterChip(selected = settings.defaultSubSync == ms, onClick = { FluxSettings.setDefaultSubSync(ms) }, label = { Text(if (ms > 0) "+${ms}ms" else "${ms}ms") })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        SectionLabel("Appearance")
+                        SwitchRow("Bold subtitles", settings.subBold) { FluxSettings.setSubBold(it) }
+                        SwitchRow("Italic effect for /…/ lines (external subtitles)", settings.italicSlash) { FluxSettings.setItalicSlash(it) }
+                        SectionLabel("Subtitle text colour")
+                        Row {
+                            listOf(0xFFFFFFFFL to "White", 0xFFFFFF00L to "Yellow", 0xFF00FFFFL to "Cyan", 0xFFFF5252L to "Red", 0xFF69F0AEL to "Green").forEach { (hex, label) ->
+                                FilterChip(selected = settings.subColorHex == hex, onClick = { FluxSettings.setSubColorHex(hex) }, label = { Text(label) })
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                        Text("Full appearance (font, size, shadow, alignment, ASS override, background box) lives in the player's Subtitle Style sheet and is applied at playback start.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                     }
                     "development" -> {
                         val pkg = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
@@ -338,10 +462,21 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
                         )
+
+                        SectionLabel("Playback defaults")
+                        SwitchRow("Deinterlace by default", settings.deinterlaceDefault) { FluxSettings.setDeinterlaceDefault(it) }
+                        SwitchRow("OpenSubtitles debug logging", settings.logOnlineSubs) { FluxSettings.setLogOnlineSubs(it) }
+                        SectionLabel("Default GLSL shader (applied at playback start)")
+                        var shaderInput by remember(settings.shadersDefault) { mutableStateOf(settings.shadersDefault) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = shaderInput, onValueChange = { shaderInput = it }, placeholder = { Text("/storage/emulated/0/shader.glsl") }, singleLine = true, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = { FluxSettings.setShadersDefault(shaderInput.trim()) }) { Text("Save") }
+                        }
                     }
                     "language" -> {
                         SectionLabel("App language")
-                        listOf("system" to "System Default", "en" to "English", "ar" to "العربية (Arabic)").forEach { (code, label) ->
+                        listOf("system" to "System Default", "en" to "English", "ar" to "العربية (Arabic)", "fr" to "Français (French)").forEach { (code, label) ->
                             Row(
                                 Modifier.fillMaxWidth().clickable {
                                     FluxSettings.setAppLanguage(code)
@@ -356,7 +491,7 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             }
                         }
                         Text(
-                            "Arabic switches the app to a right-to-left layout and Arabic date/number formats immediately. Full Arabic translation of every label is being rolled out progressively.",
+                            "Arabic switches the app to a right-to-left layout immediately. The main screens (library, menu, settings, playlists, media manager, vault) are translated into Arabic and French; deeper player sheets are being translated progressively.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
                         )
@@ -387,6 +522,41 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
                             Spacer(Modifier.width(10.dp))
                             OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("Import backup") }
                         }
+                        SectionLabel("Behaviour")
+                        SwitchRow("Play media links opened from the browser", settings.playMediaLinks) { FluxSettings.setPlayMediaLinks(it) }
+                        SwitchRow("Show Quit button in the menu", settings.quitButton) { FluxSettings.setQuitButton(it) }
+                        SwitchRow("Allow editing (rename / delete in the library)", settings.allowEditing) { FluxSettings.setAllowEditing(it) }
+                        SwitchRow("Delete subtitle files together with the video", settings.deleteSubtitlesTogether) { FluxSettings.setDeleteSubtitlesTogether(it) }
+                        SectionLabel("Maintenance")
+                        Row {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val removed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching { java.io.File(context.filesDir, "sub-fonts").deleteRecursively() }.getOrDefault(false)
+                                    }
+                                    Toast.makeText(context, if (removed) "Font cache cleared" else "No font cache to clear", Toast.LENGTH_SHORT).show()
+                                }
+                            }) { Text("Clear font cache") }
+                            Spacer(Modifier.width(10.dp))
+                            var confirmReset by remember { mutableStateOf(false) }
+                            OutlinedButton(onClick = { confirmReset = true }) { Text("Reset all settings") }
+                            if (confirmReset) {
+                                AlertDialog(
+                                    onDismissRequest = { confirmReset = false },
+                                    title = { Text("Reset all settings") },
+                                    text = { Text("Every FluxPlayer setting returns to its factory default. Your videos, history and playlists are not touched.") },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            FluxSettings.resetAll()
+                                            confirmReset = false
+                                            Toast.makeText(context, "Settings reset", Toast.LENGTH_SHORT).show()
+                                        }) { Text("Reset") }
+                                    },
+                                    dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
+                                )
+                            }
+                        }
+                        Text("Backups now include your playlists as well as history and bookmarks.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                         SectionLabel("Watch history")
                         val historyList by dao.historyFlow().collectAsState(initial = emptyList())
                         if (historyList.isEmpty()) {
@@ -407,4 +577,32 @@ fun SettingsScreen(onBack: () -> Unit, startCategory: String? = null, startNonce
             }
         }
     }
+}
+
+
+/** Part B: localized category names (values / values-ar / values-fr). */
+@Composable
+private fun categoryTitle(id: String, fallback: String): String = when (id) {
+    "list" -> stringResource(R.string.cat_list)
+    "player" -> stringResource(R.string.cat_player)
+    "decoder" -> stringResource(R.string.cat_decoder)
+    "audio" -> stringResource(R.string.cat_audio)
+    "subtitle" -> stringResource(R.string.cat_subtitle)
+    "general" -> stringResource(R.string.cat_general)
+    "development" -> stringResource(R.string.cat_development)
+    "language" -> stringResource(R.string.cat_language)
+    else -> fallback
+}
+
+@Composable
+private fun categorySubtitle(id: String, fallback: String): String = when (id) {
+    "list" -> stringResource(R.string.cat_list_sub)
+    "player" -> stringResource(R.string.cat_player_sub)
+    "decoder" -> stringResource(R.string.cat_decoder_sub)
+    "audio" -> stringResource(R.string.cat_audio_sub)
+    "subtitle" -> stringResource(R.string.cat_subtitle_sub)
+    "general" -> stringResource(R.string.cat_general_sub)
+    "development" -> stringResource(R.string.cat_development_sub)
+    "language" -> stringResource(R.string.cat_language_sub)
+    else -> fallback
 }

@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import io.github.tahamerab.fluxplayer.R
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -98,12 +102,24 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private enum class Screen { LIBRARY, VAULT, SETTINGS, HUB, THEME }
+private enum class Screen { LIBRARY, VAULT, SETTINGS, HUB, THEME, PLAYLISTS, MANAGER }
 
 @Composable
 private fun FluxRoot() {
     val context = LocalContext.current
     var screen by remember { mutableStateOf(Screen.LIBRARY) }
+    val rootSettings by FluxSettings.state.collectAsState()
+    var lastBackAt by remember { mutableLongStateOf(0L) }
+    val rootActivity = LocalContext.current as? android.app.Activity
+    androidx.activity.compose.BackHandler(enabled = rootSettings.doubleTapBackExit && screen == Screen.LIBRARY) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 2000) {
+            rootActivity?.finish()
+        } else {
+            lastBackAt = now
+            Toast.makeText(rootActivity, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+        }
+    }
     var settingsCategory by remember { mutableStateOf<String?>(null) }
     var settingsNonce by remember { mutableIntStateOf(0) }
     var streamSignal by remember { mutableIntStateOf(0) }
@@ -126,9 +142,12 @@ private fun FluxRoot() {
                     toolNonce = toolNonce,
                     onOpenVault = { screen = Screen.VAULT },
                     onOpenHub = { screen = Screen.HUB },
+                    onOpenPlaylists = { screen = Screen.PLAYLISTS },
                     onOpenSettings = { goSettings(null) }
                 )
                 Screen.VAULT -> VaultScreen(onBack = { screen = Screen.LIBRARY })
+                Screen.PLAYLISTS -> io.github.tahamerab.fluxplayer.ui.playlists.PlaylistsScreen(onBack = { screen = Screen.LIBRARY })
+                Screen.MANAGER -> io.github.tahamerab.fluxplayer.ui.manager.MediaManagerScreen(onBack = { screen = Screen.LIBRARY })
                 Screen.SETTINGS -> SettingsScreen(
                     onBack = { screen = Screen.LIBRARY },
                     startCategory = settingsCategory,
@@ -137,7 +156,8 @@ private fun FluxRoot() {
                 Screen.HUB -> MenuHubScreen(
                     onBack = { screen = Screen.LIBRARY },
                     onOpenVault = { screen = Screen.VAULT },
-                    onOpenPlaylists = { screen = Screen.LIBRARY; playlistsSignal++ },
+                    onOpenPlaylists = { screen = Screen.PLAYLISTS },
+                    onOpenManager = { screen = Screen.MANAGER },
                     onOpenStream = { screen = Screen.LIBRARY; streamSignal++ },
                     onExtractAudio = { screen = Screen.LIBRARY; toolRequest = "extract"; toolNonce++ },
                     onTrimVideo = { screen = Screen.LIBRARY; toolRequest = "trim"; toolNonce++ },
@@ -178,7 +198,8 @@ private fun LibraryScreen(
     toolNonce: Int = 0,
     onOpenVault: () -> Unit = {},
     onOpenHub: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenPlaylists: () -> Unit
 ) {
     val context = LocalContext.current
     val dao = remember { FluxDatabase.get(context).dao() }
@@ -225,6 +246,8 @@ private fun LibraryScreen(
     var searchActive by remember { mutableStateOf(false) }
     var selectMode by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(FluxSettings.current().sortField) }
+    val videoListState = rememberLazyListState()
+    val videoGridState = rememberLazyGridState()
     var sortAsc by remember { mutableStateOf(FluxSettings.current().sortAscending) }
     var viewMode by remember { mutableStateOf(FluxSettings.current().homeView) }
     var showAllVideos by remember { mutableStateOf(FluxSettings.current().homeView == "all") }
@@ -233,6 +256,7 @@ private fun LibraryScreen(
     val selectedIds = remember { mutableStateListOf<Long>() }
     var excludeFolder by remember { mutableStateOf<String?>(null) }
     var batchRename by remember { mutableStateOf(false) }
+    var playlistPickerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var showSelectionMenu by remember { mutableStateOf(false) }
     var showSort by remember { mutableStateOf(false) }
     var menuItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -269,9 +293,27 @@ private fun LibraryScreen(
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         reloadTick++; selectedIds.clear()
     }
+    /** Part B: optionally remove sidecar subtitle files next to a deleted video. */
+    fun deleteSidecars(item: MediaItem) {
+        if (!FluxSettings.current().deleteSubtitlesTogether) return
+        val path = item.path ?: return
+        runCatching {
+            val file = java.io.File(path)
+            val base = file.nameWithoutExtension
+            file.parentFile?.listFiles()?.forEach { sibling ->
+                if (sibling.name.startsWith(base) &&
+                    sibling.extension.lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub")
+                ) {
+                    runCatching { sibling.delete() }
+                }
+            }
+        }
+    }
+
     fun deleteSelected() {
         val uris = selectedItems().map { it.uri }
         if (uris.isEmpty()) return
+        selectedItems().forEach { deleteSidecars(it) }
         if (Build.VERSION.SDK_INT >= 30) {
             // Scoped Storage: system delete confirmation for batch deletes.
             val pending = MediaStore.createDeleteRequest(context.contentResolver, uris)
@@ -297,7 +339,7 @@ private fun LibraryScreen(
             bucket != null -> bucket!!
             showAllVideos || viewMode == "all" -> "All Videos"
             viewMode == "tree" -> treePath?.substringAfterLast('/') ?: "Tree"
-            else -> "Folders"
+            else -> stringResource(R.string.folders)
         }
         if (searchActive) {
             val searchFocus = remember { FocusRequester() }
@@ -311,7 +353,7 @@ private fun LibraryScreen(
                 }
                 TextField(
                     value = query, onValueChange = { query = it },
-                    placeholder = { Text("Search videos…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text(stringResource(R.string.search_videos), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     singleLine = true,
                     modifier = Modifier.weight(1f).focusRequester(searchFocus),
                     colors = TextFieldDefaults.colors(
@@ -376,6 +418,7 @@ private fun LibraryScreen(
                     }
                 }) { Icon(Icons.Filled.Share, "Share selection", tint = Color.White) }
                 IconButton(onClick = { deleteSelected() }) { Icon(Icons.Filled.Delete, "Delete selection", tint = Color.White) }
+                IconButton(onClick = { playlistPickerItems = selectedItems() }) { Icon(Icons.Filled.PlaylistAdd, "Add selection to playlist", tint = Color.White) }
                 IconButton(onClick = { showSelectionMenu = true }) { Icon(Icons.Filled.MoreVert, "More actions", tint = Color.White) }
             }
         }
@@ -403,11 +446,18 @@ private fun LibraryScreen(
             (bucket == null || it.bucket == bucket) && (query.isBlank() || it.title.contains(query, ignoreCase = true))
         }.let { list ->
             val sorted = when (sortBy) {
-                "name" -> list.sortedBy { it.title.lowercase() }
+                "name", "title" -> list.sortedBy { it.title.lowercase() }
                 "size" -> list.sortedBy { it.sizeBytes }
-                "duration" -> list.sortedBy { it.durationMs }
+                "duration", "length" -> list.sortedBy { it.durationMs }
                 "path" -> list.sortedBy { (it.path ?: it.title).lowercase() }
-                "watched" -> list.sortedBy { historyByKey[it.mediaKey]?.lastPlayedAt ?: 0L }
+                "watched", "played" -> list.sortedBy { historyByKey[it.mediaKey]?.lastPlayedAt ?: 0L }
+                "status" -> list.sortedBy {
+                    val h = historyByKey[it.mediaKey]
+                    when { h == null -> 0; h.completed -> 2; else -> 1 }
+                }
+                "resolution" -> list.sortedBy { it.width.toLong() * it.height }
+                "fps" -> list.sortedBy { it.fps }
+                "type" -> list.sortedBy { it.typeLabel.lowercase() }
                 else -> list.sortedBy { it.dateAddedSec }
             }
             if (sortAsc) sorted else sorted.reversed()
@@ -416,7 +466,9 @@ private fun LibraryScreen(
         fun playItem(item: MediaItem) {
             val queueItems = filtered.map { PlayerController.QueueItem(it.uri.toString(), it.title, it.mediaKey) }
             PlayerController.setQueue(queueItems, filtered.indexOf(item).coerceAtLeast(0))
-            val start = if (FluxSettings.current().resumeMode == "always")
+            val start = if (FluxSettings.current().resumeMode == "always" &&
+                !(FluxSettings.current().resumeOnlyFirst && filtered.indexOf(item) > 0)
+            )
                 historyByKey[item.mediaKey]?.takeIf { !it.completed }?.positionMs ?: 0 else 0
             context.startActivity(PlayerActivity.intent(context, item.uri.toString(), item.title, item.mediaKey, start))
         }
@@ -476,11 +528,11 @@ private fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
             ) {
-                item { ShortcutPill(Icons.Filled.MusicNote, "Audio") { filePicker.launch(arrayOf("audio/*")) } }
-                item { ShortcutPill(Icons.Filled.Lock, "Privacy") { onOpenVault() } }
-                item { ShortcutPill(Icons.Filled.PlaylistPlay, "Playlists") { showPlaylists = true } }
-                item { ShortcutPill(Icons.Filled.Link, "Network Stream") { showUrl = true } }
-                item { ShortcutPill(Icons.Filled.Build, "Tools") { showTools = true } }
+                item { ShortcutPill(Icons.Filled.MusicNote, stringResource(R.string.pill_audio)) { filePicker.launch(arrayOf("audio/*")) } }
+                item { ShortcutPill(Icons.Filled.Lock, stringResource(R.string.pill_privacy)) { onOpenVault() } }
+                item { ShortcutPill(Icons.Filled.PlaylistPlay, stringResource(R.string.pill_playlists)) { onOpenPlaylists() } }
+                item { ShortcutPill(Icons.Filled.Link, stringResource(R.string.pill_network_stream)) { showUrl = true } }
+                item { ShortcutPill(Icons.Filled.Build, stringResource(R.string.pill_tools)) { showTools = true } }
             }
         }
         if (viewMode == "folders" && bucket == null && !showAllVideos && query.isBlank()) {
@@ -559,19 +611,32 @@ private fun LibraryScreen(
             return@Column
         }
         if (grid) {
-            LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LaunchedEffect(bucket, showAllVideos, filtered.size) {
+                if (FluxSettings.current().scrollToLastMedia && filtered.isNotEmpty()) {
+                    val lastKey = history.firstOrNull()?.mediaKey
+                    val idx = filtered.indexOfFirst { it.mediaKey == lastKey }
+                    if (idx >= 0) runCatching {
+                        if (grid) videoGridState.scrollToItem(idx) else videoListState.scrollToItem(idx)
+                    }
+                }
+            }
+            LazyVerticalGrid(columns = GridCells.Fixed(2), state = videoGridState, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { item ->
                     MediaCard(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
                         selected = item.id in selectedIds, onMenu = { menuItem = item },
+                        fields = liveSettings.viewFields, cacheThumbs = liveSettings.cacheThumbnails,
+                        onThumbClick = { if (liveSettings.selectViaThumbnail) { selectMode = true; toggleSelect(item) } },
                         onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(state = videoListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { item ->
                     MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
                         selected = item.id in selectedIds, onMenu = { menuItem = item },
+                        fields = liveSettings.viewFields, cacheThumbs = liveSettings.cacheThumbnails,
+                        onThumbClick = { if (liveSettings.selectViaThumbnail) { selectMode = true; toggleSelect(item) } },
                         onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
@@ -581,7 +646,7 @@ private fun LibraryScreen(
     }
         // Persistent Resume FAB — jump straight back into the last video.
         val fabResume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
-        if (fabResume != null && selectedIds.isEmpty()) {
+        if (fabResume != null && selectedIds.isEmpty() && liveSettings.floatingResumeButton) {
             FloatingActionButton(
                 onClick = {
                     val item = items.firstOrNull { it.mediaKey == fabResume.mediaKey }
@@ -688,54 +753,178 @@ private fun LibraryScreen(
     if (showSort) {
         ModalBottomSheet(onDismissRequest = { showSort = false }) {
             Column(Modifier.padding(horizontal = 16.dp)) {
-                Text("View options", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                SectionLabelText("View")
-                Row {
-                    listOf("folders" to "Folders", "all" to "All Videos", "tree" to "Tree").forEach { (mode, label) ->
-                        FilterChip(
-                            selected = viewMode == mode,
-                            onClick = {
-                                viewMode = mode; FluxSettings.setHomeView(mode)
-                                bucket = null; treePath = null; showAllVideos = mode == "all"
-                            },
-                            label = { Text(label) }
-                        )
-                        Spacer(Modifier.width(6.dp))
+                var dView by remember { mutableStateOf(viewMode) }
+                var dGrid by remember { mutableStateOf(grid) }
+                var dSort by remember { mutableStateOf(sortBy) }
+                var dAsc by remember { mutableStateOf(sortAsc) }
+                val curSettings = FluxSettings.current()
+                var dFields by remember { mutableStateOf(curSettings.viewFields) }
+                var dNomedia by remember { mutableStateOf(curSettings.recognizeNomedia) }
+                var dHidden by remember { mutableStateOf(curSettings.showHiddenFiles) }
+                var dNewTag by remember { mutableStateOf(curSettings.newTagDays > 0) }
+                var fieldsOpen by remember { mutableStateOf(false) }
+                var advancedOpen by remember { mutableStateOf(false) }
+                Text("View", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        SectionLabelText("View Mode")
+                        listOf("folders" to "All folders", "all" to "Files", "tree" to "Folders").forEach { (mode, label) ->
+                            Row(Modifier.fillMaxWidth().clickable { dView = mode }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = dView == mode, onClick = { dView = mode })
+                                Text(label, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        SectionLabelText("Layout")
+                        listOf(false to "List", true to "Grid").forEach { (g, label) ->
+                            Row(Modifier.fillMaxWidth().clickable { dGrid = g }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = dGrid == g, onClick = { dGrid = g })
+                                Text(label, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
                     }
                 }
-                SectionLabelText("Layout")
-                Row {
-                    FilterChip(selected = !grid, onClick = { grid = false; FluxSettings.setLayoutGrid(false) }, label = { Text("List") })
-                    Spacer(Modifier.width(6.dp))
-                    FilterChip(selected = grid, onClick = { grid = true; FluxSettings.setLayoutGrid(true) }, label = { Text("Grid") })
-                }
-                HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                Row {
-                    TextButton(onClick = { showSort = false; selectMode = true }) { Text("Select videos") }
-                    TextButton(onClick = { showSort = false; filePicker.launch(arrayOf("video/*", "audio/*")) }) { Text("Open file\u2026") }
-                    TextButton(onClick = { showSort = false; reloadTick++ }) { Text("Refresh") }
-                }
-                SectionLabelText("Sort by")
-                Row {
-                    listOf("date" to "Date", "name" to "Name", "size" to "Size").forEach { (key, label) ->
-                        FilterChip(selected = sortBy == key, onClick = { sortBy = key; FluxSettings.setSort(key, sortAsc) }, label = { Text(label) })
-                        Spacer(Modifier.width(6.dp))
+                SectionLabelText("Sort")
+                val sortKeys = listOf(
+                    Triple("title", "Title", Icons.Filled.SortByAlpha),
+                    Triple("date", "Date", Icons.Filled.CalendarMonth),
+                    Triple("played", "Played time", Icons.Filled.History),
+                    Triple("status", "Status", Icons.Filled.CheckCircle),
+                    Triple("length", "Length", Icons.Filled.Timer),
+                    Triple("size", "Size", Icons.Filled.Storage),
+                    Triple("resolution", "Resolution", Icons.Filled.AspectRatio),
+                    Triple("path", "Path", Icons.Filled.Folder),
+                    Triple("fps", "Frame rate", Icons.Filled.Speed),
+                    Triple("type", "Type", Icons.Filled.Movie)
+                )
+                LazyVerticalGrid(columns = GridCells.Fixed(5), modifier = Modifier.fillMaxWidth().height(118.dp)) {
+                    items(sortKeys) { (key, label, icon) ->
+                        Column(
+                            Modifier.padding(3.dp).background(if (dSort == key) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp))
+                                .clickable { dSort = key }.padding(vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(icon, label, tint = if (dSort == key) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = if (dSort == key) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
                     }
                 }
-                Row {
-                    listOf("duration" to "Duration", "path" to "Path", "watched" to "Status").forEach { (key, label) ->
-                        FilterChip(selected = sortBy == key, onClick = { sortBy = key; FluxSettings.setSort(key, sortAsc) }, label = { Text(label) })
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    FilterChip(selected = false, onClick = { sortAsc = !sortAsc; FluxSettings.setSort(sortBy, sortAsc) },
-                        label = { Text(if (sortAsc) "Ascending ↑" else "Descending ↓") })
+                val dirLabels = when (dSort) {
+                    "title" -> "↑ A – Z" to "↓ Z – A"
+                    "size" -> "↑ Smallest" to "↓ Largest"
+                    "length" -> "↑ Shortest" to "↓ Longest"
+                    "resolution", "fps" -> "↑ Lowest" to "↓ Highest"
+                    else -> "↑ Oldest" to "↓ Newest"
                 }
-                Spacer(Modifier.height(24.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp))) {
+                    Box(Modifier.weight(1f).background(if (dAsc) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp)).clickable { dAsc = true }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(dirLabels.first, color = if (dAsc) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box(Modifier.weight(1f).background(if (!dAsc) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp)).clickable { dAsc = false }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(dirLabels.second, color = if (!dAsc) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { fieldsOpen = !fieldsOpen }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fields", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Icon(if (fieldsOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, "Toggle fields", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (fieldsOpen) {
+                    val fieldDefs = listOf(
+                        "thumbnail" to "Thumbnail", "length" to "Length", "extension" to "File extension",
+                        "played" to "Played time", "resolution" to "Resolution", "framerate" to "Frame rate",
+                        "path" to "Path", "size" to "Size", "date" to "Date"
+                    )
+                    LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().height(118.dp)) {
+                        items(fieldDefs) { (key, label) ->
+                            Row(Modifier.clickable { dFields = if (key in dFields) dFields - key else dFields + key }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = key in dFields, onCheckedChange = { dFields = if (it) dFields + key else dFields - key })
+                                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { advancedOpen = !advancedOpen }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Advanced", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Icon(if (advancedOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, "Toggle advanced", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (advancedOpen) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Recognize .nomedia", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Switch(checked = dNomedia, onCheckedChange = { dNomedia = it })
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show hidden files", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Switch(checked = dHidden, onCheckedChange = { dHidden = it })
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show NEW tag", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Switch(checked = dNewTag, onCheckedChange = { dNewTag = it })
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp)) {
+                    TextButton(onClick = { showSort = false }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                    Button(onClick = {
+                        viewMode = dView; grid = dGrid; sortBy = dSort; sortAsc = dAsc
+                        bucket = null; treePath = null; showAllVideos = dView == "all"
+                        FluxSettings.setHomeView(dView); FluxSettings.setLayoutGrid(dGrid); FluxSettings.setSort(dSort, dAsc)
+                        FluxSettings.setViewFields(dFields); FluxSettings.setRecognizeNomedia(dNomedia)
+                        FluxSettings.setShowHiddenFiles(dHidden)
+                        FluxSettings.setNewTagDays(if (dNewTag) (FluxSettings.current().newTagDays.takeIf { it > 0 } ?: 7) else 0)
+                        reloadTick++
+                        showSort = false
+                    }, modifier = Modifier.weight(1f)) { Text("Done") }
+                }
             }
         }
     }
 
     val scope = rememberCoroutineScope()
+
+    playlistPickerItems?.let { targets ->
+        val playlists by dao.playlistsFlow().collectAsState(initial = emptyList())
+        var createName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { playlistPickerItems = null },
+            title = { Text("Add to playlist") },
+            text = {
+                Column {
+                    if (playlists.isEmpty()) {
+                        Text("No playlists yet — create one below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                        items(playlists, key = { it.id }) { pl ->
+                            TextButton(onClick = {
+                                libScope.launch {
+                                    targets.forEach { dao.addPlaylistItem(pl.id, it.mediaKey, it.uri.toString(), it.title) }
+                                    Toast.makeText(context, "Added ${targets.size} video(s) to \"${pl.name}\"", Toast.LENGTH_SHORT).show()
+                                }
+                                playlistPickerItems = null
+                            }) { Text(pl.name) }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = createName, onValueChange = { createName = it },
+                            label = { Text("New playlist") }, singleLine = true, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            val name = createName.trim()
+                            if (name.isNotEmpty()) {
+                                libScope.launch {
+                                    val newId = dao.createPlaylist(name)
+                                    targets.forEach { dao.addPlaylistItem(newId, it.mediaKey, it.uri.toString(), it.title) }
+                                    Toast.makeText(context, "Created \"$name\" with ${targets.size} video(s)", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            playlistPickerItems = null
+                        }) { Text("Create") }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { playlistPickerItems = null }) { Text("Cancel") } }
+        )
+    }
     menuItem?.let { item ->
         AlertDialog(
             onDismissRequest = { menuItem = null },
@@ -778,7 +967,11 @@ private fun LibraryScreen(
                         menuItem = null
                     }) { Text("Extract audio (MP3/M4A)") }
                     TextButton(onClick = { propsItem = item; menuItem = null }) { Text("Properties") }
+                    TextButton(onClick = { playlistPickerItems = listOf(item); menuItem = null }) { Text("Add to playlist") }
+                    if (liveSettings.allowEditing) {
                     TextButton(onClick = { renameItem = item; menuItem = null }) { Text("Rename") }
+                    }
+                    if (liveSettings.allowEditing) {
                     TextButton(onClick = {
                         scope.launch {
                             val deleted = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
@@ -786,6 +979,7 @@ private fun LibraryScreen(
                         }
                         menuItem = null
                     }) { Text("Delete", color = Color(0xFFEF5350)) }
+                    }
                 }
             },
             confirmButton = {},
@@ -938,19 +1132,28 @@ private fun LibraryScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onMenu: () -> Unit = {}, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
-    val isNew = System.currentTimeMillis() - item.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000
+private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onMenu: () -> Unit = {}, fields: Set<String> = setOf("thumbnail", "length", "extension", "played", "resolution", "framerate", "path", "size", "date"), cacheThumbs: Boolean = true, onThumbClick: (() -> Unit)? = null, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    val isNew = FluxSettings.current().newTagDays > 0 && System.currentTimeMillis() - item.dateAddedSec * 1000 < FluxSettings.current().newTagDays.toLong() * 24 * 3600 * 1000
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)
     ) {
         Column {
             Box {
-                AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
-                if (item.resolutionLabel.isNotEmpty())
+                if ("thumbnail" in fields && cacheThumbs) {
+                    AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable(enabled = onThumbClick != null) { onThumbClick?.invoke() })
+                } else {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = onThumbClick != null) { onThumbClick?.invoke() }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Movie, item.title, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(34.dp))
+                    }
+                }
+                if ("resolution" in fields && item.resolutionLabel.isNotEmpty())
                     Text(item.resolutionLabel, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                if ("length" in fields)
                 Text(fmtDur(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
                 if (isNew && !selected) {
@@ -970,12 +1173,25 @@ private fun MediaCard(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boo
                     )
                 }
             }
-            Row(Modifier.padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+            Row(Modifier.padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
                 Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(top = 4.dp))
                 IconButton(onClick = onMenu, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Filled.MoreVert, "Video options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
+            }
+            val cardMeta = buildList {
+                if ("size" in fields) add(fmtSize(item.sizeBytes))
+                if ("framerate" in fields && item.fps > 0) add("${item.fps} fps")
+                if ("extension" in fields && item.extension.isNotEmpty()) add(item.extension.uppercase())
+                if ("date" in fields) add(java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateAddedSec * 1000)))
+                if ("path" in fields && item.path != null) add(item.path.substringBeforeLast('/').substringAfterLast('/'))
+                if ("played" in fields && posMs != null && posMs > 0) add("Played ${fmtDur(posMs)}")
+            }
+            if (cardMeta.isNotEmpty()) {
+                Text(cardMeta.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp))
             }
         }
     }
@@ -1033,7 +1249,7 @@ private fun FolderCell(
         Text(
             name, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 2,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            color = if (recent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            color = if (recent && settings.lastMediaHighlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
         )
         Text(
             if (count == 1) "1 video" else "$count videos",
@@ -1044,19 +1260,28 @@ private fun FolderCell(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onMenu: () -> Unit = {}, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
-    val isNew = System.currentTimeMillis() - item.dateAddedSec * 1000 < 7L * 24 * 3600 * 1000
+private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, selected: Boolean = false, onMenu: () -> Unit = {}, fields: Set<String> = setOf("thumbnail", "length", "extension", "played", "resolution", "framerate", "path", "size", "date"), cacheThumbs: Boolean = true, onThumbClick: (() -> Unit)? = null, onClick: () -> Unit, onLongPress: () -> Unit = {}) {
+    val isNew = FluxSettings.current().newTagDays > 0 && System.currentTimeMillis() - item.dateAddedSec * 1000 < FluxSettings.current().newTagDays.toLong() * 24 * 3600 * 1000
     Card(
         colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongPress)
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(116.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
-                if (item.resolutionLabel.isNotEmpty())
+                if ("thumbnail" in fields && cacheThumbs) {
+                    AsyncImage(model = item.uri, contentDescription = item.title, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(116.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable(enabled = onThumbClick != null) { onThumbClick?.invoke() })
+                } else {
+                    Box(Modifier.width(116.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = onThumbClick != null) { onThumbClick?.invoke() }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Movie, item.title, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
+                    }
+                }
+                if ("resolution" in fields && item.resolutionLabel.isNotEmpty())
                     Text(item.resolutionLabel, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.TopStart).padding(3.dp).background(Color(0xCC000000), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                if ("length" in fields)
                 Text(fmtDur(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp).background(Color(0xCC000000), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
                 if (posMs != null && durMs != null && durMs > 0) {
@@ -1080,7 +1305,15 @@ private fun MediaRow(item: MediaItem, posMs: Long?, durMs: Long?, selected: Bool
                         Text("NEW", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text("${item.bucket} · ${fmtSize(item.sizeBytes)} · ${java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateAddedSec * 1000))}",
+                    val rowMeta = buildList {
+                        if ("path" in fields) add(item.path?.substringBeforeLast('/') ?: item.bucket)
+                        if ("size" in fields) add(fmtSize(item.sizeBytes))
+                        if ("date" in fields) add(java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateAddedSec * 1000)))
+                        if ("framerate" in fields && item.fps > 0) add("${item.fps} fps")
+                        if ("extension" in fields && item.extension.isNotEmpty()) add(item.extension.uppercase())
+                        if ("played" in fields && posMs != null && posMs > 0) add("Played ${fmtDur(posMs)}")
+                    }
+                    Text(if (rowMeta.isEmpty()) item.bucket else rowMeta.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1101,6 +1334,24 @@ private fun VaultScreen(onBack: () -> Unit) {
     var newPin by remember { mutableStateOf("") }
     var vaultItems by remember { mutableStateOf<List<VaultItem>>(emptyList()) }
     val scope = rememberCoroutineScope()
+    var vaultMenu by remember { mutableStateOf(false) }
+    var changePinOpen by remember { mutableStateOf(false) }
+    var curPin by remember { mutableStateOf("") }
+    var changeNewPin by remember { mutableStateOf("") }
+    var recoveryOpen by remember { mutableStateOf(false) }
+    var recQ by remember { mutableStateOf("") }
+    var recA by remember { mutableStateOf("") }
+    var forgotOpen by remember { mutableStateOf(false) }
+    var forgotAnswer by remember { mutableStateOf("") }
+    var forgotNewPin by remember { mutableStateOf("") }
+    var showLibraryPicker by remember { mutableStateOf(false) }
+    var libraryItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val pickerChecked = remember { mutableStateListOf<Long>() }
+    LaunchedEffect(showLibraryPicker) {
+        if (showLibraryPicker && libraryItems.isEmpty()) {
+            libraryItems = LibraryRepository.loadVideos(context)
+        }
+    }
 
     fun refresh() { vaultItems = vault.items() }
 
@@ -1116,7 +1367,18 @@ private fun VaultScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
-            Text("Private Folder", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text(stringResource(R.string.vault_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.weight(1f))
+            if (unlocked) {
+                Box {
+                    IconButton(onClick = { vaultMenu = true }) { Icon(Icons.Filled.MoreVert, "Vault options") }
+                    DropdownMenu(expanded = vaultMenu, onDismissRequest = { vaultMenu = false }) {
+                        DropdownMenuItem(text = { Text("Change PIN") }, onClick = { vaultMenu = false; curPin = ""; changeNewPin = ""; changePinOpen = true })
+                        DropdownMenuItem(text = { Text("PIN recovery…") }, onClick = { vaultMenu = false; recQ = vault.recoveryQuestion() ?: ""; recA = ""; recoveryOpen = true })
+                        DropdownMenuItem(text = { Text("Lock vault") }, onClick = { vaultMenu = false; unlocked = false })
+                    }
+                }
+            }
         }
         Text("Media here is copied into app-private storage — invisible to the gallery and other apps.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1154,11 +1416,31 @@ private fun VaultScreen(onBack: () -> Unit) {
             Button(onClick = {
                 if (vault.verifyPin(pinInput)) { unlocked = true; refresh() } else Toast.makeText(context, "Wrong PIN", Toast.LENGTH_SHORT).show()
             }) { Text("Unlock with PIN") }
+            if (vault.hasRecovery()) {
+                TextButton(onClick = { forgotAnswer = ""; forgotNewPin = ""; forgotOpen = true }) { Text("Forgot PIN?") }
+            }
             return@Column
         }
-        Button(onClick = { importPicker.launch(arrayOf("video/*", "audio/*")) }) { Text("Import media into vault") }
+        Row {
+            Button(onClick = { showLibraryPicker = true }) { Text("Select files from library") }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { importPicker.launch(arrayOf("video/*", "audio/*")) }) { Text("File picker") }
+        }
         Spacer(Modifier.height(10.dp))
-        if (vaultItems.isEmpty()) Text("Vault is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (vaultItems.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(76.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .clickable { showLibraryPicker = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Add, "Add files", tint = Color.White, modifier = Modifier.size(38.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Select Files To Add", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text("Your private folder is empty.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(vaultItems, key = { it.id }) { item ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
@@ -1169,14 +1451,150 @@ private fun VaultScreen(onBack: () -> Unit) {
                         }
                         IconButton(onClick = {
                             val f = vault.fileFor(item)
-                            context.startActivity(PlayerActivity.intent(context, f.absolutePath, item.name, "vault-${item.id}"))
+                            context.startActivity(PlayerActivity.intent(context, f.absolutePath, item.name, "vault-${item.id}", isPrivate = true))
                         }) { Icon(Icons.Filled.PlayArrow, "Play") }
                         IconButton(onClick = { vault.delete(item); refresh() }) { Icon(Icons.Filled.Delete, "Delete") }
                     }
                 }
             }
         }
+        if (vaultItems.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+                FloatingActionButton(
+                    onClick = { showLibraryPicker = true },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White
+                ) { Icon(Icons.Filled.Add, "Add files") }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { unlocked = false }) { Text("Lock vault") }
+    }
+
+    if (changePinOpen) {
+        AlertDialog(
+            onDismissRequest = { changePinOpen = false },
+            title = { Text("Change PIN") },
+            text = {
+                Column {
+                    OutlinedTextField(value = curPin, onValueChange = { curPin = it }, label = { Text("Current PIN") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = changeNewPin, onValueChange = { changeNewPin = it }, label = { Text("New PIN (4+ digits)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vault.verifyPin(curPin) && changeNewPin.length >= 4) {
+                        vault.setPin(changeNewPin)
+                        Toast.makeText(context, "PIN changed", Toast.LENGTH_SHORT).show()
+                        changePinOpen = false
+                    } else Toast.makeText(context, "Wrong current PIN or new PIN too short", Toast.LENGTH_SHORT).show()
+                }) { Text("Change") }
+            },
+            dismissButton = { TextButton(onClick = { changePinOpen = false }) { Text("Cancel") } }
+        )
+    }
+    if (recoveryOpen) {
+        AlertDialog(
+            onDismissRequest = { recoveryOpen = false },
+            title = { Text("PIN recovery") },
+            text = {
+                Column {
+                    Text("If you forget your PIN, answer this question to reset it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = recQ, onValueChange = { recQ = it }, label = { Text("Security question") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = recA, onValueChange = { recA = it }, label = { Text("Answer") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (recQ.isNotBlank() && recA.isNotBlank()) {
+                        vault.setRecovery(recQ.trim(), recA)
+                        Toast.makeText(context, "Recovery saved", Toast.LENGTH_SHORT).show()
+                        recoveryOpen = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { recoveryOpen = false }) { Text("Cancel") } }
+        )
+    }
+    if (forgotOpen) {
+        AlertDialog(
+            onDismissRequest = { forgotOpen = false },
+            title = { Text("Reset PIN") },
+            text = {
+                Column {
+                    Text(vault.recoveryQuestion() ?: "", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = forgotAnswer, onValueChange = { forgotAnswer = it }, label = { Text("Your answer") }, singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = forgotNewPin, onValueChange = { forgotNewPin = it }, label = { Text("New PIN (4+ digits)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vault.verifyRecovery(forgotAnswer) && forgotNewPin.length >= 4) {
+                        vault.setPin(forgotNewPin)
+                        unlocked = true; refresh()
+                        Toast.makeText(context, "PIN reset — vault unlocked", Toast.LENGTH_SHORT).show()
+                        forgotOpen = false
+                    } else Toast.makeText(context, "Wrong answer or PIN too short", Toast.LENGTH_SHORT).show()
+                }) { Text("Reset PIN") }
+            },
+            dismissButton = { TextButton(onClick = { forgotOpen = false }) { Text("Cancel") } }
+        )
+    }
+    if (showLibraryPicker) {
+        AlertDialog(
+            onDismissRequest = { showLibraryPicker = false },
+            title = { Text("Select Files To Add") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    libraryItems.groupBy { it.bucket }.forEach { (bucket, bucketItems) ->
+                        item {
+                            Text(bucket, style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                        items(bucketItems, key = { it.id }) { item ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable { if (item.id in pickerChecked) pickerChecked.remove(item.id) else pickerChecked.add(item.id) }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = item.id in pickerChecked,
+                                    onCheckedChange = { if (it) pickerChecked.add(item.id) else pickerChecked.remove(item.id) }
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(fmtSize(item.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val chosen = libraryItems.filter { it.id in pickerChecked }
+                    scope.launch {
+                        var added = 0
+                        chosen.forEach { item ->
+                            val result = item.path?.let { vault.importFile(it, item.title) }
+                                ?: vault.importUri(item.uri, item.title)
+                            if (result != null) added++
+                        }
+                        refresh()
+                        Toast.makeText(context, "Added $added file(s) to the vault", Toast.LENGTH_SHORT).show()
+                    }
+                    pickerChecked.clear()
+                    showLibraryPicker = false
+                }) { Text("Add (${pickerChecked.size})") }
+            },
+            dismissButton = { TextButton(onClick = { showLibraryPicker = false }) { Text("Cancel") } }
+        )
     }
 }

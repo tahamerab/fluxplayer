@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FluxPlayer</string>
+    <string name="folders">Folders</string>
+    <string name="search_videos">Search videos…</string>
+    <string name="pill_audio">Audio</string>
+    <string name="pill_privacy">Privacy</string>
+    <string name="pill_playlists">Playlists</string>
+    <string name="pill_network_stream">Network Stream</string>
+    <string name="pill_tools">Tools</string>
+    <string name="menu">Menu</string>
+    <string name="hub_private_folder">Private Folder</string>
+    <string name="hub_playlists">Video Playlists</string>
+    <string name="hub_media_manager">Media Manager</string>
+    <string name="hub_network_stream">Network Stream</string>
+    <string name="hub_extract_audio">Extract Audio</string>
+    <string name="hub_trim_video">Trim Video</string>
+    <string name="hub_backup">Backup &amp; Restore</string>
+    <string name="hub_app_theme">App Theme</string>
+    <string name="hub_settings">Settings</string>
+    <string name="hub_about">About FluxPlayer</string>
+    <string name="hub_quit">Quit</string>
+    <string name="settings">Settings</string>
+    <string name="cat_list">List</string>
+    <string name="cat_list_sub">View mode, layout, sorting, hidden folders, scan roots</string>
+    <string name="cat_player">Player</string>
+    <string name="cat_player_sub">Gestures, double-tap seek, lock type, resume behaviour</string>
+    <string name="cat_decoder">Decoder</string>
+    <string name="cat_decoder_sub">Default decoder and automatic fallback</string>
+    <string name="cat_audio">Audio</string>
+    <string name="cat_audio_sub">Software volume boost up to 200%</string>
+    <string name="cat_subtitle">Subtitle</string>
+    <string name="cat_subtitle_sub">Online subtitle languages and subtitle gestures</string>
+    <string name="cat_general">General</string>
+    <string name="cat_general_sub">Clear watch history, clear thumbnails cache, backup &amp; restore</string>
+    <string name="cat_development">Development</string>
+    <string name="cat_development_sub">Engine, shaders, deinterlace, build diagnostics</string>
+    <string name="cat_language">App Language</string>
+    <string name="cat_language_sub">System default / English / العربية / Français</string>
+    <string name="playlists_title">Video Playlists</string>
+    <string name="playlists_create">Create New Playlist</string>
+    <string name="playlists_empty">No playlists yet.</string>
+    <string name="manager_title">Media Manager</string>
+    <string name="manager_storage">Storage</string>
+    <string name="vault_title">Private Folder</string>
+</resources>

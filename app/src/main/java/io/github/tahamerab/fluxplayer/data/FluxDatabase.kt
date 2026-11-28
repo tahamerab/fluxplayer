@@ -32,6 +32,32 @@ data class StreamEntry(
 )
 
 @Serializable
+data class Playlist(
+    val id: Long = 0,
+    val name: String,
+    val createdAt: Long
+)
+
+@Serializable
+data class PlaylistItem(
+    val id: Long = 0,
+    val playlistId: Long,
+    val mediaKey: String,
+    val source: String,
+    val title: String,
+    val position: Int
+)
+
+/** Per-video remembered selections (audio track / subtitle track / decoder). */
+@Serializable
+data class MediaMemory(
+    val mediaKey: String,
+    val audioTrack: Int = -1,
+    val subTrack: Int = -1,
+    val decoder: String = ""
+)
+
+@Serializable
 data class Bookmark(
     val id: Long = 0,
     val mediaKey: String,
@@ -51,6 +77,7 @@ class FluxDao internal constructor(private val db: SQLiteDatabase) {
     private val historyFlowState = MutableStateFlow<List<WatchEntry>>(emptyList())
     private val bookmarksFlowState = MutableStateFlow<List<Bookmark>>(emptyList())
     private val streamsFlowState = MutableStateFlow<List<StreamEntry>>(emptyList())
+    private val playlistsFlowState = MutableStateFlow<List<Playlist>>(emptyList())
 
     init { refresh() }
 
@@ -58,6 +85,104 @@ class FluxDao internal constructor(private val db: SQLiteDatabase) {
         historyFlowState.value = readHistory()
         bookmarksFlowState.value = readBookmarks()
         streamsFlowState.value = readStreams()
+        playlistsFlowState.value = readPlaylists()
+    }
+
+    private fun readPlaylists(): List<Playlist> {
+        val out = mutableListOf<Playlist>()
+        runCatching {
+            db.query("playlists", null, null, null, null, null, "createdAt ASC").use { c ->
+                while (c.moveToNext()) out += Playlist(id = c.getLong(0), name = c.getString(1), createdAt = c.getLong(2))
+            }
+        }
+        return out
+    }
+
+    fun playlistsFlow(): Flow<List<Playlist>> = playlistsFlowState
+
+    suspend fun allPlaylists(): List<Playlist> = withContext(Dispatchers.IO) { readPlaylists() }
+
+    suspend fun createPlaylist(name: String): Long = withContext(Dispatchers.IO) {
+        val id = db.insert("playlists", null, ContentValues().apply {
+            put("name", name); put("createdAt", System.currentTimeMillis())
+        })
+        refresh(); id
+    }
+
+    suspend fun renamePlaylist(id: Long, name: String) = withContext(Dispatchers.IO) {
+        db.update("playlists", ContentValues().apply { put("name", name) }, "id=?", arrayOf(id.toString()))
+        refresh()
+    }
+
+    suspend fun deletePlaylist(id: Long) = withContext(Dispatchers.IO) {
+        db.delete("playlist_items", "playlistId=?", arrayOf(id.toString()))
+        db.delete("playlists", "id=?", arrayOf(id.toString()))
+        refresh()
+    }
+
+    suspend fun playlistItems(playlistId: Long): List<PlaylistItem> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<PlaylistItem>()
+        db.query("playlist_items", null, "playlistId=?", arrayOf(playlistId.toString()), null, null, "position ASC").use { c ->
+            while (c.moveToNext()) {
+                out += PlaylistItem(
+                    id = c.getLong(0), playlistId = c.getLong(1), mediaKey = c.getString(2),
+                    source = c.getString(3), title = c.getString(4), position = c.getInt(5)
+                )
+            }
+        }
+        out
+    }
+
+    suspend fun addPlaylistItem(playlistId: Long, mediaKey: String, source: String, title: String) =
+        withContext(Dispatchers.IO) {
+            val nextPos = playlistItems(playlistId).size
+            db.insert("playlist_items", null, ContentValues().apply {
+                put("playlistId", playlistId); put("mediaKey", mediaKey)
+                put("source", source); put("title", title); put("position", nextPos)
+            })
+            refresh()
+        }
+
+    suspend fun removePlaylistItem(itemId: Long) = withContext(Dispatchers.IO) {
+        db.delete("playlist_items", "id=?", arrayOf(itemId.toString()))
+        refresh()
+    }
+
+    suspend fun movePlaylistItem(playlistId: Long, fromIndex: Int, toIndex: Int) = withContext(Dispatchers.IO) {
+        val items = playlistItems(playlistId).toMutableList()
+        if (fromIndex in items.indices && toIndex in items.indices) {
+            val moved = items.removeAt(fromIndex)
+            items.add(toIndex, moved)
+            items.forEachIndexed { idx, item ->
+                db.update("playlist_items", ContentValues().apply { put("position", idx) }, "id=?", arrayOf(item.id.toString()))
+            }
+        }
+        refresh()
+    }
+
+    suspend fun clearPlaylists() = withContext(Dispatchers.IO) {
+        db.delete("playlist_items", null, null)
+        db.delete("playlists", null, null)
+        refresh()
+    }
+
+    suspend fun mediaMemory(key: String): MediaMemory? = withContext(Dispatchers.IO) {
+        var out: MediaMemory? = null
+        runCatching {
+            db.query("media_memory", null, "mediaKey=?", arrayOf(key), null, null, null).use { c ->
+                if (c.moveToFirst()) {
+                    out = MediaMemory(mediaKey = c.getString(0), audioTrack = c.getInt(1), subTrack = c.getInt(2), decoder = c.getString(3))
+                }
+            }
+        }
+        out
+    }
+
+    suspend fun saveMediaMemory(memory: MediaMemory) = withContext(Dispatchers.IO) {
+        db.replace("media_memory", null, ContentValues().apply {
+            put("mediaKey", memory.mediaKey); put("audioTrack", memory.audioTrack)
+            put("subTrack", memory.subTrack); put("decoder", memory.decoder)
+        })
     }
 
     private fun readStreams(): List<StreamEntry> {
@@ -163,7 +288,7 @@ class FluxDao internal constructor(private val db: SQLiteDatabase) {
 }
 
 class FluxDatabase private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "flux.db", null, 2) {
+    SQLiteOpenHelper(context.applicationContext, "flux.db", null, 3) {
 
     private val daoInstance: FluxDao by lazy { FluxDao(writableDatabase) }
     fun dao(): FluxDao = daoInstance
@@ -177,8 +302,9 @@ class FluxDatabase private constructor(context: Context) :
      * transaction, so a failed step rolls back cleanly.
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            // v2 adds stream_history; existing tables untouched.
+        if (oldVersion < 3) {
+            // v2 adds stream_history; v3 adds playlists, playlist_items, media_memory.
+            // createAll is fully IF NOT EXISTS — existing tables untouched.
             createAll(db)
         }
         // Future versions: add guarded ALTER TABLE ... ADD COLUMN blocks here.
@@ -205,6 +331,20 @@ class FluxDatabase private constructor(context: Context) :
             """CREATE TABLE IF NOT EXISTS stream_history(
                 url TEXT PRIMARY KEY, title TEXT NOT NULL, userAgent TEXT NOT NULL,
                 headersJson TEXT NOT NULL, lastPlayedAt INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS playlists(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, createdAt INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS playlist_items(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, playlistId INTEGER NOT NULL, mediaKey TEXT NOT NULL,
+                source TEXT NOT NULL, title TEXT NOT NULL, position INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS media_memory(
+                mediaKey TEXT PRIMARY KEY, audioTrack INTEGER NOT NULL, subTrack INTEGER NOT NULL,
+                decoder TEXT NOT NULL)"""
         )
     }
 

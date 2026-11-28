@@ -79,9 +79,14 @@ object PlayerController {
         return listOf(".mp3", ".m4a", ".aac", ".flac", ".opus", ".ogg", ".wav").any { lower.contains(it) }
     }
 
+    /** True while a vault (private) item plays: no history, no artwork, generic notification. */
+    var currentPrivate: Boolean = false
+        private set
+
     fun play(context: Context, source: String, title: String, mediaKey: String, startMs: Long = 0,
-             userAgent: String? = null, httpHeaders: List<String> = emptyList()) {
+             userAgent: String? = null, httpHeaders: List<String> = emptyList(), private: Boolean = false) {
         init(context)
+        currentPrivate = private
         currentSource = resolvePlayable(context, source)
         currentTitle = title
         currentKey = mediaKey
@@ -91,6 +96,10 @@ object PlayerController {
         eng.setHwdecLive(currentHwdec)
         loadStartedAt = System.currentTimeMillis()
         fallbackSteps = 0
+        // Part B: audio passthrough preference (bitstream over HDMI/SPDIF).
+        if (io.github.tahamerab.fluxplayer.settings.FluxSettings.current().audioPassthrough) {
+            runCatching { eng.setAudioSpdif("ac3,eac3,dts,dts-hd,truehd") }
+        }
         // Apply per-stream HTTP config BEFORE loadfile so the request uses it.
         if (currentSource.startsWith("http")) {
             userAgent?.let { eng.setUserAgent(it) }
@@ -100,7 +109,7 @@ object PlayerController {
         if (startMs > 1_000) {
             scope.launch { delay(600); runCatching { eng.seekAbsolute(startMs / 1000.0) } }
         }
-        startHistoryTracking()
+        if (private) historyJob?.cancel() else startHistoryTracking()
         PlaybackService.start(context)
     }
 
@@ -140,7 +149,7 @@ object PlayerController {
         if (next in queue.indices) {
             queueIndex = next
             val item = queue[next]
-            appContext?.let { play(it, item.source, item.title, item.key) }
+            appContext?.let { play(it, item.source, item.title, item.key, private = currentPrivate) }
         } else if (manual || repeatMode == RepeatMode.ALL) {
             if (queue.isNotEmpty()) {
                 queueIndex = 0
@@ -187,7 +196,8 @@ object PlayerController {
                 }
                 // Decoder auto-fallback: a video file that loads but never produces
                 // video frames (0 dimensions, position stuck) steps HW+ -> HW -> SW.
-                if (st.fileLoaded && st.durationSec > 0 && st.videoWidth == 0 && st.videoHeight == 0 &&
+                if (io.github.tahamerab.fluxplayer.settings.FluxSettings.current().decoderFallback &&
+                    st.fileLoaded && st.durationSec > 0 && st.videoWidth == 0 && st.videoHeight == 0 &&
                     st.timePosSec < 1.0 && fallbackSteps < 2 &&
                     System.currentTimeMillis() - loadStartedAt > 6_000 &&
                     !isAudioOnlySource(currentSource)
@@ -237,10 +247,52 @@ object PlayerController {
     }
 
     // --- MediaSession entry points (Phase 3) ---
-    fun mediaPlay() { engine?.setPaused(false) }
-    fun mediaPause() { engine?.setPaused(true) }
+    /** Gentle volume ramp used by Smooth switch / Fade on start / Fade on seek. */
+    private fun fadeVolumeTo(target: Int, steps: Int = 6, stepMs: Long = 35) {
+        val eng = engine ?: return
+        val start = eng.volumeLevel().toInt()
+        scope.launch {
+            for (i in 1..steps) {
+                eng.setVolume(start + (target - start) * i / steps)
+                kotlinx.coroutines.delay(stepMs)
+            }
+        }
+    }
+
+    fun mediaPlay() {
+        val st = io.github.tahamerab.fluxplayer.settings.FluxSettings.current()
+        engine?.setPaused(false)
+        if (st.smoothSwitch || st.fadeOnStart) {
+            engine?.setVolume(0)
+            fadeVolumeTo(100)
+        }
+    }
+
+    fun mediaPause() {
+        val st = io.github.tahamerab.fluxplayer.settings.FluxSettings.current()
+        if (st.smoothSwitch) {
+            val eng = engine ?: return
+            val start = eng.volumeLevel().toInt()
+            scope.launch {
+                for (i in 1..5) { eng.setVolume(start - start * i / 5); kotlinx.coroutines.delay(30) }
+                eng.setPaused(true)
+                eng.setVolume(start)
+            }
+        } else engine?.setPaused(true)
+    }
     fun mediaNext() { playNext(manual = true) }
     fun mediaPrevious() { playPrevious() }
-    fun mediaSeekTo(sec: Double) { engine?.seekAbsolute(sec) }
+    fun mediaSeekTo(sec: Double) {
+        engine?.seekAbsolute(sec)
+        if (io.github.tahamerab.fluxplayer.settings.FluxSettings.current().fadeOnSeek) {
+            engine?.setVolume(40)
+            fadeVolumeTo(100, steps = 4, stepMs = 30)
+        }
+    }
+
+    /** Stop playback entirely (used when background play is disabled and the player closes). */
+    fun stopPlaybackNow() {
+        appContext?.let { stopPlayback(it) }
+    }
     fun mediaStop(context: Context) { stopPlayback(context) }
 }
