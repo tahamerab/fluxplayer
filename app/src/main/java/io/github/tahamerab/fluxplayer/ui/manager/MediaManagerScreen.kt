@@ -26,7 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import androidx.compose.ui.res.stringResource
-import io.github.tahamerab.fluxplayer.PlayerActivity
+import io.github.tahamerab.fluxplayer.player.PlayerActivity
 import io.github.tahamerab.fluxplayer.R
 import io.github.tahamerab.fluxplayer.data.FluxDatabase
 import io.github.tahamerab.fluxplayer.data.LibraryRepository

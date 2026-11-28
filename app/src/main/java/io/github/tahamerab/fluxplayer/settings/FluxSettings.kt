@@ -68,7 +68,7 @@ data class SettingsState(
     val fastSeek: Boolean = false,          // keyframe (fast) seeking instead of exact
     val backToListOnEnd: Boolean = false,
     val eqEnabled: Boolean = true,
-    val reverb: Int = 0                     // 0 off | 1 room | 2 hall | 3 cathedral,
+    val reverb: Int = 0,                    // 0 off | 1 room | 2 hall | 3 cathedral
     // --- Part B: library view, playlists, player/audio/subtitle parity ---
     val viewFields: Set<String> = setOf("thumbnail", "length", "extension", "played", "resolution", "framerate", "path", "size", "date"),
     val recognizeNomedia: Boolean = true,

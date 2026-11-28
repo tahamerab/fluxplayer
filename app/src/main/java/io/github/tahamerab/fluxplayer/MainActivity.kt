@@ -624,8 +624,8 @@ private fun LibraryScreen(
                 items(filtered, key = { it.id }) { item ->
                     MediaCard(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
                         selected = item.id in selectedIds, onMenu = { menuItem = item },
-                        fields = liveSettings.viewFields, cacheThumbs = liveSettings.cacheThumbnails,
-                        onThumbClick = { if (liveSettings.selectViaThumbnail) { selectMode = true; toggleSelect(item) } },
+                        fields = settings.viewFields, cacheThumbs = settings.cacheThumbnails,
+                        onThumbClick = { if (settings.selectViaThumbnail) { selectMode = true; toggleSelect(item) } },
                         onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
@@ -635,8 +635,8 @@ private fun LibraryScreen(
                 items(filtered, key = { it.id }) { item ->
                     MediaRow(item, historyByKey[item.mediaKey]?.positionMs, historyByKey[item.mediaKey]?.durationMs,
                         selected = item.id in selectedIds, onMenu = { menuItem = item },
-                        fields = liveSettings.viewFields, cacheThumbs = liveSettings.cacheThumbnails,
-                        onThumbClick = { if (liveSettings.selectViaThumbnail) { selectMode = true; toggleSelect(item) } },
+                        fields = settings.viewFields, cacheThumbs = settings.cacheThumbnails,
+                        onThumbClick = { if (settings.selectViaThumbnail) { selectMode = true; toggleSelect(item) } },
                         onClick = { if (selectMode || selectedIds.isNotEmpty()) toggleSelect(item) else playItem(item) },
                         onLongPress = { toggleSelect(item) })
                 }
@@ -646,7 +646,7 @@ private fun LibraryScreen(
     }
         // Persistent Resume FAB — jump straight back into the last video.
         val fabResume = history.firstOrNull { !it.completed && it.positionMs > 5_000 }
-        if (fabResume != null && selectedIds.isEmpty() && liveSettings.floatingResumeButton) {
+        if (fabResume != null && selectedIds.isEmpty() && settings.floatingResumeButton) {
             FloatingActionButton(
                 onClick = {
                     val item = items.firstOrNull { it.mediaKey == fabResume.mediaKey }
@@ -968,10 +968,10 @@ private fun LibraryScreen(
                     }) { Text("Extract audio (MP3/M4A)") }
                     TextButton(onClick = { propsItem = item; menuItem = null }) { Text("Properties") }
                     TextButton(onClick = { playlistPickerItems = listOf(item); menuItem = null }) { Text("Add to playlist") }
-                    if (liveSettings.allowEditing) {
+                    if (settings.allowEditing) {
                     TextButton(onClick = { renameItem = item; menuItem = null }) { Text("Rename") }
                     }
-                    if (liveSettings.allowEditing) {
+                    if (settings.allowEditing) {
                     TextButton(onClick = {
                         scope.launch {
                             val deleted = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
